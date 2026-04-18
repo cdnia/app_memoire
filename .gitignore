@@ -1,0 +1,141 @@
+# ============================================================
+# Python / FastAPI
+# ============================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtualenvs
+.venv/
+venv/
+env/
+ENV/
+
+# Testing & linting caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+.hypothesis/
+
+# uv (Python package manager)
+.uv-cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# ============================================================
+# Node.js / React / Vite
+# ============================================================
+node_modules/
+.npm/
+.yarn/
+.pnp.*
+yarn-debug.log*
+yarn-error.log*
+npm-debug.log*
+pnpm-debug.log*
+
+# Vite build output & cache
+frontend/dist/
+frontend/.vite/
+
+# ============================================================
+# Environnement & secrets
+# ============================================================
+.env
+.env.local
+.env.*.local
+.env.production
+.env.development
+!.env.example
+
+# ============================================================
+# Kubernetes / Helm / kind
+# ============================================================
+# Archives Helm téléchargées localement
+charts/*.tgz
+**/charts/*.tgz
+
+# Fichiers kubeconfig (contiennent des tokens d'authentification)
+kubeconfig
+kubeconfig.*
+*.kubeconfig
+.kube/
+
+# Sorties temporaires de rendu Helm
+/tmp-rendered/
+
+# ============================================================
+# k6 / Résultats expérimentaux
+# ============================================================
+# Résultats bruts des exécutions (gros fichiers JSON/CSV de k6)
+results/
+loadtest/results/
+*.k6.json
+*.k6.csv
+
+# ============================================================
+# Docker
+# ============================================================
+.docker-cache/
+
+# ============================================================
+# IDE / Éditeurs
+# ============================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+
+# ============================================================
+# OS
+# ============================================================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ============================================================
+# Logs généraux
+# ============================================================
+*.log
+logs/
+
+# ============================================================
+# Fichiers temporaires du mémoire (LaTeX intermédiaires, etc.)
+# ============================================================
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+*.toc
+*.out
