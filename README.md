@@ -47,6 +47,7 @@ Ce prototype alimente une évaluation quantitative de ces stratégies sur les qu
 
 ## Structure du dépôt
 
+```
 app_memoire/
 ├── backend/          # API REST FastAPI (endpoints /api/students, /api/grades, /api/compute)
 ├── frontend/         # Interface React + Vite
@@ -61,7 +62,7 @@ app_memoire/
 ├── scripts/          # Scripts d'orchestration des 140 exécutions expérimentales
 ├── .github/workflows/ # Pipelines CI/CD
 └── docs/             # Notes techniques internes
-
+```
 ## Reproductibilité
 
 L'ensemble de la plateforme est conçu pour s'exécuter sur une machine unique, sans dépendance cloud. Les versions exactes des outils seront documentées au fur et à mesure dans les dossiers concernés.
