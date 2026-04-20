@@ -2,17 +2,21 @@
 Point d'entrée de l'application FastAPI.
 
 Ce module instancie l'application, configure l'instrumentation Prometheus
-(conditionnelle) et expose les endpoints transverses : accueil, liveness
-probe et readiness probe. Les quatre routers métier (students, subjects,
-grades, compute) sont inclus et leurs exceptions du store sont
-traduites en codes HTTP (404 ou 409) par les handlers globaux ci-dessous.
+(conditionnelle) et l'accès inter-origines (CORS) pour le front-end Vite
+local, et expose les endpoints transverses : accueil, liveness probe et
+readiness probe. Les quatre routers métier (students, subjects, grades,
+compute) sont inclus et leurs exceptions du store sont traduites en codes
+HTTP (404 ou 409) par les handlers globaux.
 
-Ce fichier s'inscrit dans l'étape 1 du chapitre 3 du mémoire :
-« Développement du back-end (FastAPI) ».
+Ce fichier couvre les étapes 1 et 2 du chapitre 3 du mémoire :
+« Développement du back-end (FastAPI) » puis « Développement du front-end
+(React) » pour la partie réglage CORS nécessaire aux appels fetch
+cross-origin.
 """
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.database import check_database_connection
@@ -26,6 +30,8 @@ from app.store import (
     SubjectCodeAlreadyExistsError,
     SubjectNotFoundError,
 )
+
+
 # ----------------------------------------------------------------------
 # Chargement de la configuration (singleton via lru_cache)
 # ----------------------------------------------------------------------
@@ -76,6 +82,41 @@ if settings.metrics_enabled:
     Instrumentator(
         excluded_handlers=["/metrics", "/livez", "/readyz"],
     ).instrument(app).expose(app, include_in_schema=False)
+
+
+# ----------------------------------------------------------------------
+# CORS (Cross-Origin Resource Sharing)
+# ----------------------------------------------------------------------
+# Le front-end React est servi sur http://localhost:3000 durant le
+# développement local, tandis que l'API FastAPI écoute sur le port
+# 8000. Sans CORS, les navigateurs bloquent les requêtes fetch qui
+# traversent cette frontière d'origine.
+#
+# CORSMiddleware est enregistré *après* l'instrumentator Prometheus
+# dans le code, ce qui le place plus à l'extérieur du stack ASGI.
+# C'est volontaire : les middlewares ASGI sont exécutés en ordre
+# inverse d'enregistrement sur les requêtes entrantes (dernier
+# ajouté = premier exécuté). En plaçant CORS au plus extérieur, on
+# s'assure que toute réponse — succès ou erreur propagée depuis un
+# middleware intérieur — reçoit bien les headers Access-Control-*
+# que le navigateur attend.
+#
+# allow_credentials=True est compatible avec l'énumération explicite
+# des origines (jamais avec "*"). Les deux variantes localhost /
+# 127.0.0.1 sont listées séparément parce qu'elles sont considérées
+# comme des origines distinctes par le navigateur, et Vite peut
+# servir sous l'une ou l'autre selon la résolution DNS locale.
+# ----------------------------------------------------------------------
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 # ----------------------------------------------------------------------
