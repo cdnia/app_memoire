@@ -3,19 +3,29 @@ Point d'entrée de l'application FastAPI.
 
 Ce module instancie l'application, configure l'instrumentation Prometheus
 (conditionnelle) et expose les endpoints transverses : accueil, liveness
-probe et readiness probe. Les routers métier (students, grades, compute)
-seront inclus ici au fur et à mesure de leur création.
+probe et readiness probe. Les quatre routers métier (students, subjects,
+grades, compute) sont inclus et leurs exceptions du store sont
+traduites en codes HTTP (404 ou 409) par les handlers globaux ci-dessous.
 
 Ce fichier s'inscrit dans l'étape 1 du chapitre 3 du mémoire :
 « Développement du back-end (FastAPI) ».
 """
-from fastapi import FastAPI, status
+from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.config import get_settings
 from app.database import check_database_connection
-
+from app.routers import compute, grades, students, subjects
+from app.store import (
+    DuplicateGradeError,
+    EmailAlreadyExistsError,
+    GradeNotFoundError,
+    StoreError,
+    StudentNotFoundError,
+    SubjectCodeAlreadyExistsError,
+    SubjectNotFoundError,
+)
 # ----------------------------------------------------------------------
 # Chargement de la configuration (singleton via lru_cache)
 # ----------------------------------------------------------------------
@@ -66,6 +76,106 @@ if settings.metrics_enabled:
     Instrumentator(
         excluded_handlers=["/metrics", "/livez", "/readyz"],
     ).instrument(app).expose(app, include_in_schema=False)
+
+
+# ----------------------------------------------------------------------
+# Handlers globaux d'exceptions métier du store
+# ----------------------------------------------------------------------
+# Les routers (students, subjects, grades, compute) délèguent sans
+# try/except au module app.store, qui lève des exceptions typées
+# quand une règle métier échoue. Les handlers ci-dessous interceptent
+# ces exceptions au niveau de l'application et les convertissent en
+# réponses HTTP conformes aux conventions REST :
+#
+#   - Les trois exceptions de type « ressource introuvable » (Student,
+#     Subject, Grade) deviennent HTTP 404 Not Found.
+#   - Les trois exceptions de contrainte d'unicité (Email, SubjectCode,
+#     composite Grade) deviennent HTTP 409 Conflict.
+#   - Un handler de secours sur StoreError renvoie 500 si une nouvelle
+#     sous-classe venait à être ajoutée au store sans handler dédié.
+#
+# Enregistrer des handlers distincts par sous-classe (plutôt qu'un seul
+# handler sur StoreError avec un dispatch isinstance) rend le mapping
+# plus lisible et plus directement maintenable : FastAPI choisit le
+# handler le plus spécifique disponible.
+# ----------------------------------------------------------------------
+
+def _not_found_response(exc: Exception) -> JSONResponse:
+    """Fabrique de réponse commune pour les 404 métier."""
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": str(exc)},
+    )
+
+
+def _conflict_response(exc: Exception) -> JSONResponse:
+    """Fabrique de réponse commune pour les 409 métier."""
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": str(exc)},
+    )
+
+
+@app.exception_handler(StudentNotFoundError)
+def handle_student_not_found(request: Request, exc: StudentNotFoundError):
+    return _not_found_response(exc)
+
+
+@app.exception_handler(SubjectNotFoundError)
+def handle_subject_not_found(request: Request, exc: SubjectNotFoundError):
+    return _not_found_response(exc)
+
+
+@app.exception_handler(GradeNotFoundError)
+def handle_grade_not_found(request: Request, exc: GradeNotFoundError):
+    return _not_found_response(exc)
+
+
+@app.exception_handler(EmailAlreadyExistsError)
+def handle_email_already_exists(request: Request, exc: EmailAlreadyExistsError):
+    return _conflict_response(exc)
+
+
+@app.exception_handler(SubjectCodeAlreadyExistsError)
+def handle_subject_code_already_exists(
+    request: Request, exc: SubjectCodeAlreadyExistsError
+):
+    return _conflict_response(exc)
+
+
+@app.exception_handler(DuplicateGradeError)
+def handle_duplicate_grade(request: Request, exc: DuplicateGradeError):
+    return _conflict_response(exc)
+
+
+@app.exception_handler(StoreError)
+def handle_store_error_fallback(request: Request, exc: StoreError):
+    """
+    Filet de sécurité : toute sous-classe de StoreError qui n'a pas
+    de handler dédié ci-dessus (par exemple si une nouvelle exception
+    est ajoutée au store sans mise à jour de main.py) sera capturée
+    ici et renvoyée en 500.
+    """
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": f"unhandled store error: {exc}"},
+    )
+
+
+# ----------------------------------------------------------------------
+# Inclusion des routers métier
+# ----------------------------------------------------------------------
+# Chaque router définit déjà son propre prefix (/api/students,
+# /api/subjects, /api/grades, /api/compute) et son tag OpenAPI.
+# Aucune option n'est donc passée à include_router — c'est le
+# pattern recommandé par la documentation FastAPI « Bigger
+# Applications » : configurer le router à sa source, l'inclure
+# sans le reparamétrer ici.
+# ----------------------------------------------------------------------
+app.include_router(students.router)
+app.include_router(subjects.router)
+app.include_router(grades.router)
+app.include_router(compute.router)
 
 
 # ----------------------------------------------------------------------
