@@ -238,3 +238,191 @@ input:focus {
   font-size: 13px;
   color: var(--text);
 }
+
+/* ----------------------------------------------------------------------
+   Styles spécifiques à la vue Compute.
+   ---------------------------------------------------------------------- */
+
+/* Slider et champ numérique synchronisés */
+
+.slider-row {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.slider-row > label {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.slider-row > label strong {
+  color: var(--accent);
+  font-family: var(--mono);
+  margin-left: 6px;
+}
+
+.slider-controls {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.slider-controls input[type='range'] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.slider-number {
+  width: 80px;
+  text-align: right;
+  font-family: var(--mono);
+}
+
+.slider-hint {
+  font-size: 12px;
+  color: var(--text);
+  margin: 0;
+  font-style: italic;
+}
+
+/* Rangée des boutons d'action (Moyenne / Statistiques / Classement) */
+
+.compute-actions {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.compute-hint {
+  color: var(--accent);
+  font-style: italic;
+  margin: 0 0 16px;
+}
+
+/* Panneau de résultat */
+
+.result-panel {
+  margin-top: 8px;
+}
+
+.result-panel h2 {
+  margin-top: 0;
+  margin-bottom: 16px;
+  font-size: 18px;
+  color: var(--text-h);
+}
+
+.result-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 24px;
+  margin: 0 0 20px;
+}
+
+.result-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.result-row dt {
+  font-size: 13px;
+  color: var(--text);
+  margin: 0;
+}
+
+.result-row dd {
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--text-h);
+  margin: 0;
+  font-weight: 500;
+}
+
+/* Tableau de ranking — quelques ajustements sur .data-table */
+
+.ranking-table {
+  margin-top: 8px;
+  margin-bottom: 20px;
+}
+
+.ranking-table th:first-child,
+.ranking-table td:first-child {
+  width: 80px;
+  font-family: var(--mono);
+}
+
+.ranking-table td:last-child {
+  font-family: var(--mono);
+  text-align: right;
+}
+
+/* Bloc JSON brut repliable */
+
+.json-details {
+  margin: 16px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: var(--bg);
+}
+
+.json-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text);
+  padding: 4px 0;
+}
+
+.json-details summary:hover {
+  color: var(--accent);
+}
+
+.json-details pre {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-h);
+  margin: 8px 0 0;
+  padding: 8px;
+  background: var(--code-bg);
+  border-radius: 4px;
+  overflow-x: auto;
+  max-height: 400px;
+}
+
+/* Ligne de mesure de durée */
+
+.duration-line {
+  color: var(--text);
+  font-size: 13px;
+  margin: 12px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.duration-line strong {
+  font-family: var(--mono);
+  color: var(--text-h);
+}
+
+/* Fieldset : on retire le border natif et on réaligne la légende */
+
+fieldset.form-panel {
+  border: 1px solid var(--border);
+  padding: 20px;
+}
+
+fieldset.form-panel > legend {
+  font-size: 13px;
+  color: var(--text);
+  padding: 0 8px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
