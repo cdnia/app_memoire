@@ -77,3 +77,164 @@
     font-size: 24px;
   }
 }
+
+/* ----------------------------------------------------------------------
+   Styles des vues (Students, Grades, Compute).
+   ---------------------------------------------------------------------- */
+
+/* Messages d'erreur et d'information */
+
+.alert {
+  padding: 12px 16px;
+  border-radius: 6px;
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+
+.alert-error {
+  background: rgba(255, 82, 82, 0.12);
+  color: #d93636;
+  border: 1px solid rgba(255, 82, 82, 0.35);
+}
+
+@media (prefers-color-scheme: dark) {
+  .alert-error {
+    background: rgba(255, 82, 82, 0.18);
+    color: #ff8a8a;
+    border-color: rgba(255, 82, 82, 0.45);
+  }
+}
+
+/* Barre d'outils au-dessus du contenu principal */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.toolbar-count {
+  color: var(--text);
+  font-size: 14px;
+  margin-right: auto;
+}
+
+/* Boutons */
+
+.btn {
+  font: inherit;
+  padding: 8px 16px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: background 0.2s, border-color 0.2s, opacity 0.2s;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+/* Champs de formulaire */
+
+select,
+input[type='text'],
+input[type='email'],
+input[type='number'] {
+  font: inherit;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-h);
+  font-size: 14px;
+}
+
+select:focus,
+input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Panneau formulaire collapsible */
+
+.form-panel {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 20px;
+  margin-bottom: 24px;
+  background: var(--code-bg);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px 24px;
+  margin-bottom: 16px;
+}
+
+.form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.form-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+}
+
+/* Tableau de données */
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.data-table th,
+.data-table td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.data-table th {
+  font-weight: 600;
+  color: var(--text-h);
+  background: var(--social-bg);
+}
+
+.data-table tr:hover td {
+  background: var(--social-bg);
+}
+
+.cell-email {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--text);
+}
