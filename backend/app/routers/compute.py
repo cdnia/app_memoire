@@ -28,11 +28,21 @@ call expensive with observable side effects (wall-clock time,
 CPU cycles). GET would violate its convention of cheap idempotent
 reads and would also let HTTP caches unhelpfully short-circuit
 the load the experiment is designed to generate.
+
+Database access pattern: each endpoint receives a per-request
+SQLAlchemy session via Depends(get_db) and forwards it to
+store.list_grades_for_promotion / list_students_by_promotion.
+Statistical work itself stays in this module and is performed on
+the dict shapes returned by the store, not on ORM objects, so
+that the contract with the store layer remains stable.
 """
 import statistics
-from fastapi import APIRouter, HTTPException, status
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
 
 from app import store
+from app.database import get_db
 from app.schemas.compute import (
     PromoAverageResponse,
     PromoQuery,
@@ -95,7 +105,10 @@ def _require_non_empty(grades: list[dict], payload: PromoQuery) -> None:
 # ---------------------------------------------------------------------------
 
 @router.post("/promo-average", response_model=PromoAverageResponse)
-def compute_promo_average(payload: PromoQuery) -> PromoAverageResponse:
+def compute_promo_average(
+    payload: PromoQuery,
+    db: Session = Depends(get_db),
+) -> PromoAverageResponse:
     """
     Return the arithmetic mean of every recorded grade for the
     promotion. Lightest of the three endpoints in terms of pure
@@ -105,12 +118,12 @@ def compute_promo_average(payload: PromoQuery) -> PromoAverageResponse:
     _burn_cpu(payload.cpu_load_factor)
 
     grades = store.list_grades_for_promotion(
-        payload.cohort, payload.enrollment_year
+        db, payload.cohort, payload.enrollment_year
     )
     _require_non_empty(grades, payload)
 
     student_count = len(store.list_students_by_promotion(
-        payload.cohort, payload.enrollment_year
+        db, payload.cohort, payload.enrollment_year
     ))
     average = statistics.mean(g["score"] for g in grades)
 
@@ -127,7 +140,10 @@ def compute_promo_average(payload: PromoQuery) -> PromoAverageResponse:
 # ---------------------------------------------------------------------------
 
 @router.post("/promo-statistics", response_model=PromoStatisticsResponse)
-def compute_promo_statistics(payload: PromoQuery) -> PromoStatisticsResponse:
+def compute_promo_statistics(
+    payload: PromoQuery,
+    db: Session = Depends(get_db),
+) -> PromoStatisticsResponse:
     """
     Return a full statistical summary: mean, median, sample
     standard deviation, min, max, P25, P75, P90. Uses the
@@ -138,13 +154,13 @@ def compute_promo_statistics(payload: PromoQuery) -> PromoStatisticsResponse:
     _burn_cpu(payload.cpu_load_factor)
 
     grades = store.list_grades_for_promotion(
-        payload.cohort, payload.enrollment_year
+        db, payload.cohort, payload.enrollment_year
     )
     _require_non_empty(grades, payload)
 
     scores = [g["score"] for g in grades]
     student_count = len(store.list_students_by_promotion(
-        payload.cohort, payload.enrollment_year
+        db, payload.cohort, payload.enrollment_year
     ))
 
     # quantiles(n=100) returns 99 cut points; indices 24, 74 and
@@ -172,7 +188,10 @@ def compute_promo_statistics(payload: PromoQuery) -> PromoStatisticsResponse:
 # ---------------------------------------------------------------------------
 
 @router.post("/promo-ranking", response_model=PromoRankingResponse)
-def compute_promo_ranking(payload: PromoQuery) -> PromoRankingResponse:
+def compute_promo_ranking(
+    payload: PromoQuery,
+    db: Session = Depends(get_db),
+) -> PromoRankingResponse:
     """
     Return the list of students of the promotion, sorted by
     individual average in descending order. This is the heaviest
@@ -185,10 +204,10 @@ def compute_promo_ranking(payload: PromoQuery) -> PromoRankingResponse:
     _burn_cpu(payload.cpu_load_factor)
 
     students = store.list_students_by_promotion(
-        payload.cohort, payload.enrollment_year
+        db, payload.cohort, payload.enrollment_year
     )
     grades = store.list_grades_for_promotion(
-        payload.cohort, payload.enrollment_year
+        db, payload.cohort, payload.enrollment_year
     )
     _require_non_empty(grades, payload)
 
