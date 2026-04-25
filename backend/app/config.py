@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     # PostgreSQL
     # --------------------------------------------------------------
     postgres_host: str = Field(
-        default="localhost",
+        default="127.0.0.1",
         description="Hôte PostgreSQL. En K8s, nom du service (ex: 'postgres').",
     )
     postgres_port: int = Field(
@@ -58,7 +58,7 @@ class Settings(BaseSettings):
         description="Port PostgreSQL.",
     )
     postgres_user: str = Field(
-        default="academic",
+        default="appuser",
         description="Utilisateur PostgreSQL.",
     )
     postgres_password: str = Field(
@@ -66,7 +66,7 @@ class Settings(BaseSettings):
         description="Mot de passe PostgreSQL. En K8s, vient d'un Secret.",
     )
     postgres_db: str = Field(
-        default="academic",
+        default="app_memoire",
         description="Nom de la base de données.",
     )
 
