@@ -36,7 +36,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div className="app-brand">Academic API — console</div>
+        <div className="app-brand">App Académique</div>
         <nav className="app-nav">
           <NavLink to="/students" className={({ isActive }) => (isActive ? 'active' : '')}>
             Étudiants
