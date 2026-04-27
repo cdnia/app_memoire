@@ -1,0 +1,45 @@
+# Pratique défensive : ce .dockerignore racine sert de filet uniquement
+# si quelqu'un lance `docker build .` depuis la racine du repo (au lieu
+# de `docker build backend/` ou `docker build frontend/`). En usage
+# normal, chaque build cible son propre sous-dossier où un .dockerignore
+# plus précis prend le relais (backend/.dockerignore, frontend/.dockerignore).
+
+# Python (au cas où)
+**/__pycache__/
+**/*.pyc
+**/.venv/
+**/venv/
+
+# Node (au cas où)
+**/node_modules/
+**/dist/
+**/.vite/
+
+# Environnements (jamais dans un contexte d'image, même par accident)
+**/.env
+**/.env.local
+**/.env.*.local
+
+# Git, IDE, OS
+.git/
+.gitignore
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Docker artefacts récursifs
+**/Dockerfile
+**/.dockerignore
+
+# Documentation
+**/*.md
+docs/
+
+# Manifestes K8s, scripts d'orchestration et stack d'observabilité —
+# aucun usage runtime dans une image applicative
+k8s/
+loadtest/
+observability/
+scripts/
+.github/

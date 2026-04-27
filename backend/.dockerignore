@@ -1,0 +1,48 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python bytecode and caches
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment files (contain secrets)
+.env
+.env.local
+.env.*.local
+
+# Tests are not needed at runtime
+tests/
+
+# Local development databases
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE / editor metadata
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Git metadata (not needed in image)
+.git/
+.gitignore
+
+# Docker artefacts (avoid recursive context)
+Dockerfile
+.dockerignore
+
+# Documentation that bloats context for nothing
+README.md
+*.md

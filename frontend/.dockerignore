@@ -1,0 +1,45 @@
+# Build output (regenerated inside the container by `vite build`)
+dist/
+build/
+
+# Node dependencies (regenerated inside the container by `npm ci`)
+node_modules/
+
+# Vite caches
+.vite/
+
+# Environment files (contain VITE_API_URL etc.; baked at build time, not
+# at runtime, but we still avoid leaking the local dev value into the image)
+.env
+.env.local
+.env.*.local
+
+# Test artefacts
+coverage/
+
+# IDE / editor metadata
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Git metadata
+.git/
+.gitignore
+
+# Docker artefacts (avoid recursive context)
+Dockerfile
+.dockerignore
+nginx.conf
+
+# Documentation that bloats context for nothing
+README.md
+*.md
+
+# Logs
+*.log
+npm-debug.log*
