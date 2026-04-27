@@ -1,0 +1,76 @@
+# ============================================================
+# kind cluster configuration for the academic API thesis project.
+#
+# Topology (per chapter 2 §"Couche orchestration") :
+#   - 1 control-plane node (kube-apiserver, etcd, scheduler,
+#     controller-manager).
+#   - 3 worker nodes with differentiated roles via labels:
+#       * Worker 1 (workload=application)
+#           hosts FastAPI and React pods.
+#       * Worker 2 (workload=application + database=true)
+#           hosts FastAPI/React pods AND the PostgreSQL StatefulSet.
+#       * Worker 3 (workload=observability)
+#           hosts Prometheus, Grafana and Metrics Server.
+#
+# These labels are read by the Deployment/StatefulSet manifests of
+# step 6 via nodeSelector clauses, ensuring the workload placement
+# matches the topology described in the methodology chapter.
+#
+# Node image pinned by sha256 digest for reproducibility (kind
+# strongly recommends digest pinning for security and reliability,
+# see https://github.com/kubernetes-sigs/kind/releases/tag/v0.31.0).
+# Kubernetes version: 1.35.0 (default for kind v0.31.0).
+#
+# Networking: defaults are kept (podSubnet 10.244.0.0/16,
+# serviceSubnet 10.96.0.0/16, ipFamily ipv4). The default kindnet CNI
+# is sufficient for our experiments.
+#
+# No extraPortMappings declared at this stage; we rely on
+# `kubectl port-forward` for local access during development. NodePort
+# or LoadBalancer mappings can be added later if required by step 7
+# (Grafana exposure) or step 10 (k6 traffic).
+#
+# Usage:
+#   kind create cluster --name app-memoire \
+#                       --config k8s/cluster/kind-config.yaml
+#   kubectl config use-context kind-app-memoire
+# ============================================================
+
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: app-memoire
+
+nodes:
+  # ---------- Control plane ----------
+  - role: control-plane
+    image: kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
+
+  # ---------- Worker 1 : application ----------
+  # Hosts FastAPI and React pods only. The "application" label is the
+  # primary nodeSelector for the API Deployment and the Front-end
+  # Deployment in step 6.
+  - role: worker
+    image: kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
+    labels:
+      workload: application
+
+  # ---------- Worker 2 : application + database ----------
+  # Hosts the same kind of application pods as Worker 1 AND the
+  # PostgreSQL StatefulSet. The dual labelling lets the API pods
+  # spread freely across W1 and W2, while the database pod is
+  # constrained to W2 alone via nodeSelector { database: "true" }.
+  - role: worker
+    image: kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
+    labels:
+      workload: application
+      database: "true"
+
+  # ---------- Worker 3 : observability ----------
+  # Hosts Prometheus, Grafana, and Metrics Server (step 7). Isolating
+  # observability on a dedicated node prevents the monitoring pipeline
+  # from competing for the same CPU/memory budget as the application
+  # under test, which would skew the experimental measurements.
+  - role: worker
+    image: kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
+    labels:
+      workload: observability
