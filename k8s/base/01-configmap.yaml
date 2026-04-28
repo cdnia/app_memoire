@@ -1,0 +1,68 @@
+# k8s/base/01-configmap.yaml
+# ------------------------------------------------------------
+# ConfigMap partagée par le Deployment FastAPI (étape 6c) et le
+# StatefulSet PostgreSQL (étape 6b).
+#
+# Pourquoi une ConfigMap (et pas un Secret pour tout) :
+#  - Toutes les valeurs ici sont NON SENSIBLES (config app, host
+#    réseau interne, taille de pool). Le mot de passe PG est
+#    isolé dans le Secret 02-secret.yaml.
+#  - Une ConfigMap est versionnable et auditable sans risque de
+#    fuite de credentials.
+#
+# Pourquoi case UPPER pour les clés :
+#  - Convention K8s / Twelve-Factor (https://12factor.net/config).
+#  - Le Settings Pydantic du backend a `case_sensitive=False`
+#    (cf. backend/app/config.py L35), donc APP_NAME mappe sur
+#    le champ `app_name` automatiquement.
+#
+# Pourquoi toutes les valeurs sont quoted strings :
+#  - Spec ConfigMap : `data` est map<string,string>. Un YAML
+#    `port: 5432` (int) serait rejeté par l'API server.
+#  - Pydantic v2 coerce ensuite les strings vers int/bool selon
+#    le type du champ (cf. config.py).
+# ------------------------------------------------------------
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-memoire-config
+  namespace: app-memoire
+  labels:
+    app.kubernetes.io/name: app-memoire
+    app.kubernetes.io/component: config
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kustomize
+data:
+  # ---------- Application FastAPI ----------
+  APP_NAME: "Academic API"
+  APP_VERSION: "0.1.0"
+  # DEBUG=false en cluster : évite la verbosité dans les logs
+  # qui fausserait les mesures k6/Prom à l'étape 10.
+  DEBUG: "false"
+
+  # ---------- PostgreSQL ----------
+  # POSTGRES_HOST = nom du Service headless créé en 6b.
+  # Résolution DNS interne au namespace : "postgres" suffit
+  # (équivalent à postgres.app-memoire.svc.cluster.local).
+  POSTGRES_HOST: "postgres"
+  POSTGRES_PORT: "5432"
+  # Consommée par le backend (lecture) et par le conteneur
+  # postgres officiel (création de l'utilisateur au bootstrap).
+  POSTGRES_USER: "appuser"
+  # Consommée par le backend (URL DB) et par le conteneur
+  # postgres officiel (création de la base au bootstrap).
+  POSTGRES_DB: "app_memoire"
+
+  # ---------- Pool SQLAlchemy ----------
+  # Valeurs alignées avec backend/.env. À reconsidérer aux
+  # étapes 9 et 10 si le pool devient un goulot pendant les
+  # scénarios L2 (pic d'inscriptions, écritures massives).
+  DB_POOL_SIZE: "10"
+  DB_MAX_OVERFLOW: "20"
+  DB_POOL_PRE_PING: "true"
+
+  # ---------- Observabilité ----------
+  # METRICS_ENABLED=true : indispensable pour le scraping
+  # Prometheus à l'étape 7 et pour les custom metrics du HPA
+  # (stratégie S2) à l'étape 9.
+  METRICS_ENABLED: "true"

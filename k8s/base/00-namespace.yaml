@@ -1,0 +1,25 @@
+# k8s/base/00-namespace.yaml
+# ------------------------------------------------------------
+# Namespace dédié à toutes les ressources de l'application.
+# Cohérent avec le nom du cluster kind ("app-memoire") et le
+# chapitre 3 § étape 6 du mémoire.
+#
+# Pourquoi un namespace dédié :
+#  - Isolation des ressources applicatives vis-à-vis de
+#    kube-system, default et (à venir) du namespace "monitoring"
+#    qui hébergera Prometheus/Grafana à l'étape 7.
+#  - Nettoyage trivial entre exécutions expérimentales :
+#    `kubectl delete ns app-memoire` supprime tout en cascade.
+#  - Pré-requis aux quotas et NetworkPolicies si on en ajoute
+#    plus tard.
+# ------------------------------------------------------------
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: app-memoire
+  labels:
+    # Labels recommandés par la documentation officielle Kubernetes
+    # https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/
+    app.kubernetes.io/name: app-memoire
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kustomize
