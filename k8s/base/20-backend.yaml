@@ -1,0 +1,220 @@
+# k8s/base/20-backend.yaml
+# ============================================================
+# Backend FastAPI — Deployment + Service ClusterIP.
+#
+# Pourquoi Deployment et pas StatefulSet :
+#  - FastAPI est stateless (persistance déléguée à PostgreSQL).
+#  - Permet rolling update (testé aux étapes 9-10 par HPA).
+#  - Permet le horizontal scaling natif (replicas modifiables
+#    par HPA sans contrainte d'ordonnancement).
+#
+# Pourquoi 2 réplicas au démarrage :
+#  - Disponibilité durant rolling update (maxSurge=1,
+#    maxUnavailable=0 par défaut).
+#  - Cohérent avec le tableau 2.3 du chapitre 2 (baseline
+#    dimensionnée pour 2 réplicas).
+#  - Point de départ pour les expérimentations HPA.
+#
+# Pourquoi deux initContainers :
+#  - 1er (wait-for-postgres) : boucle pg_isready jusqu'à ce
+#    que la base accepte des connexions. Utilise l'image
+#    postgres officielle (déjà sur les nodes).
+#  - 2nd (alembic-migrations) : applique les migrations
+#    Alembic sur la DB. Utilise l'image backend.
+#  - K8s exécute les initContainers SÉQUENTIELLEMENT, dans
+#    l'ordre déclaré ; le conteneur principal ne démarre
+#    qu'après leur succès.
+#
+# Pourquoi envFrom (pas valueFrom répété) :
+#  - Injecte toutes les clés UPPER de la ConfigMap et du
+#    Secret comme variables d'environnement.
+#  - Pydantic Settings (case_sensitive=False) mappe ensuite
+#    sur les champs snake_case du config.py.
+# ============================================================
+
+# ---------- Service ClusterIP ----------
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: app-memoire
+  labels:
+    app.kubernetes.io/name: backend
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # ClusterIP par défaut : IP virtuelle interne au cluster,
+  # load-balancée par kube-proxy entre les pods qui matchent
+  # le selector. C'est ce que le frontend (étape 6d) et k6
+  # (étape 10) cibleront.
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: backend
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      protocol: TCP
+
+---
+# ---------- Deployment ----------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: app-memoire
+  labels:
+    app.kubernetes.io/name: backend
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: backend
+  # Stratégie de rolling update explicite (les valeurs sont
+  # les défauts mais on les rend visibles pour le mémoire).
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: backend
+        app.kubernetes.io/component: api
+        app.kubernetes.io/part-of: memoire-m2-autoscaling
+    spec:
+      # Pas de nodeSelector : le backend doit pouvoir s'étaler
+      # sur les nodes disponibles, et déclencher Cluster
+      # Autoscaler aux étapes 9-10 si on en arrive là.
+
+      # ----------------------------------------------
+      # Init Containers (séquentiels)
+      # ----------------------------------------------
+      initContainers:
+        # 1) Attente de PostgreSQL.
+        # Utilise l'image postgres officielle qui embarque
+        # pg_isready. On boucle toutes les 2s jusqu'à ce que
+        # la base accepte des connexions, puis on sort.
+        - name: wait-for-postgres
+          image: postgres:18.3-trixie@sha256:78481659c47e862334611ccdaf7c369c986b3046da9857112f3b309114a65fb4
+          imagePullPolicy: IfNotPresent
+          # On utilise envFrom pour récupérer POSTGRES_HOST,
+          # POSTGRES_PORT, POSTGRES_USER, POSTGRES_DB depuis
+          # la ConfigMap. pg_isready n'a pas besoin du mot
+          # de passe (il n'authentifie pas, il fait juste un
+          # handshake protocole), donc pas de Secret ici.
+          envFrom:
+            - configMapRef:
+                name: app-memoire-config
+          command:
+            - sh
+            - -c
+            - |
+              echo "Waiting for PostgreSQL at ${POSTGRES_HOST}:${POSTGRES_PORT}..."
+              until pg_isready -h "${POSTGRES_HOST}" -p "${POSTGRES_PORT}" -U "${POSTGRES_USER}" -d "${POSTGRES_DB}"; do
+                echo "PostgreSQL not ready, retrying in 2s..."
+                sleep 2
+              done
+              echo "PostgreSQL is ready."
+          # Resources volontairement minimes : pg_isready est
+          # un binaire trivial, pas besoin de quotas larges.
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "32Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
+
+        # 2) Migrations Alembic.
+        # Utilise l'image backend qui contient déjà alembic
+        # (installé via requirements.txt) et le dossier
+        # backend/migrations/.
+        - name: alembic-migrations
+          image: app-memoire-backend:dev
+          imagePullPolicy: IfNotPresent
+          # workingDir omis : le Dockerfile backend met déjà
+          # WORKDIR /app, où vit alembic.ini.
+          envFrom:
+            - configMapRef:
+                name: app-memoire-config
+            - secretRef:
+                name: app-memoire-secrets
+          command:
+            - sh
+            - -c
+            - |
+              echo "Running Alembic migrations..."
+              alembic upgrade head
+              echo "Migrations applied."
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+
+      # ----------------------------------------------
+      # Conteneur principal
+      # ----------------------------------------------
+      containers:
+        - name: backend
+          image: app-memoire-backend:dev
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+
+          # Injection complète de la config (envFrom) au lieu
+          # de répéter 11 fois valueFrom: configMapKeyRef.
+          envFrom:
+            - configMapRef:
+                name: app-memoire-config
+            - secretRef:
+                name: app-memoire-secrets
+
+          # Resources alignées avec le tableau 2.3 du chapitre 2.
+          # request CPU 200m est CRITIQUE pour HPA stratégie S1 :
+          # avec une cible 70%, le scaling déclenche au-dessus de
+          # 140m d'utilisation par pod (HPA calcule usage/request).
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+
+          # Liveness : ping minimal du processus FastAPI.
+          # /livez ne touche PAS la DB (vérifié dans main.py
+          # lignes 198-202) ; échec => kill+restart pod.
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+          # Readiness : vérifie que la DB est joignable
+          # (check_database_connection() dans main.py
+          # lignes 213-225) ; échec => retire du Service mais
+          # ne tue pas le pod. Évite les restart loops si
+          # la DB a un hoquet temporaire.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
