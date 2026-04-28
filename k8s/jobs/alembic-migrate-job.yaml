@@ -1,0 +1,149 @@
+# k8s/jobs/alembic-migrate-job.yaml
+# ============================================================
+# Job K8s one-shot pour appliquer les migrations Alembic à
+# PostgreSQL. Cohérent avec le pattern de k8s/jobs/seed-job.yaml.
+#
+# Pourquoi un Job dédié (et plus un initContainer du backend) :
+#  - Élimine la race condition observée à la sous-étape 6g
+#    initiale : avec 2 réplicas du Deployment backend, les
+#    deux initContainers alembic-migrations s'exécutaient en
+#    PARALLÈLE et tentaient simultanément CREATE TABLE
+#    alembic_version. PostgreSQL rejetait l'un des deux avec
+#    "duplicate key value violates unique constraint
+#    pg_type_typname_nsp_index", ce qui bruite les logs Loki
+#    (étape 7) et repose sur un comportement non-documenté
+#    d'Alembic pour s'auto-récupérer.
+#  - parallelism=1 (défaut Job K8s) garantit un seul pod, donc
+#    une seule transaction CREATE TABLE -> pas de race.
+#  - Sépare les responsabilités : Job = opérations DB
+#    (migrations, seed), Deployment = service applicatif.
+#  - Aligne avec la doc K8s officielle qui présente Job comme
+#    le bon abstract pour les tâches "one-shot" (par
+#    opposition aux Deployments pour les workloads continus).
+#
+# Pourquoi placé dans k8s/jobs/ et NON dans k8s/base/ :
+#  - Cohérence avec seed-job.yaml : les Jobs one-shot sont
+#    invoqués manuellement par l'opérateur (ou par le script
+#    deploy-app.sh à venir en sous-étape 6h), pas via
+#    `apply -k`.
+#  - Le fichier est appliqué via :
+#       kubectl apply -f k8s/jobs/alembic-migrate-job.yaml
+#    juste après `apply -k k8s/base/`, AVANT `apply -f
+#    k8s/jobs/seed-job.yaml`.
+#
+# Pourquoi backoffLimit=5 (vs 3 pour le seed Job) :
+#  - Les migrations peuvent buter sur un advisory lock
+#    PostgreSQL transitoire (GLOBAL_LOCK acquis par une autre
+#    connexion). Plus tolérant que le seed.
+#  - Au-delà de 5 retries, c'est un problème de fond.
+#
+# Pourquoi activeDeadlineSeconds=300 :
+#  - Limite de 5 min pour le Job entier (incluant tous les
+#    retries). Évite un pod zombie si une migration boucle
+#    infiniment (cas extrême : deadlock applicatif).
+# ============================================================
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migrate
+  namespace: app-memoire
+  labels:
+    app.kubernetes.io/name: db-migrate
+    app.kubernetes.io/component: migrate
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  backoffLimit: 5
+  ttlSecondsAfterFinished: 600
+  activeDeadlineSeconds: 300
+
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: db-migrate
+        app.kubernetes.io/component: migrate
+        app.kubernetes.io/part-of: memoire-m2-autoscaling
+    spec:
+      restartPolicy: OnFailure
+
+      # securityContext aligné session 3 §501.
+      # UID 10001 = utilisateur "appuser" du Dockerfile
+      # backend (vérifié empiriquement en commande 319).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+
+      # ----------------------------------------------
+      # initContainer : attendre PostgreSQL
+      # ----------------------------------------------
+      # Identique au pattern utilisé par le Deployment backend
+      # et le Job seed : si postgres-0 redémarre, on attend
+      # plutôt que de crasher avec OperationalError.
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:18.3-trixie@sha256:78481659c47e862334611ccdaf7c369c986b3046da9857112f3b309114a65fb4
+          imagePullPolicy: IfNotPresent
+          # securityContext local : override UID 10001 pour
+          # cohérence avec le pod (l'image postgres tourne
+          # par défaut comme UID 999).
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 10001
+          envFrom:
+            - configMapRef:
+                name: app-memoire-config
+          command:
+            - sh
+            - -c
+            - |
+              echo "Waiting for PostgreSQL at ${POSTGRES_HOST}:${POSTGRES_PORT}..."
+              until pg_isready -h "${POSTGRES_HOST}" -p "${POSTGRES_PORT}" -U "${POSTGRES_USER}" -d "${POSTGRES_DB}"; do
+                echo "PostgreSQL not ready, retrying in 2s..."
+                sleep 2
+              done
+              echo "PostgreSQL is ready."
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "32Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
+
+      # ----------------------------------------------
+      # Conteneur principal : alembic upgrade head
+      # ----------------------------------------------
+      containers:
+        - name: db-migrate
+          image: app-memoire-backend:dev
+          imagePullPolicy: IfNotPresent
+
+          # workingDir omis : le Dockerfile backend met déjà
+          # WORKDIR /app, où vit alembic.ini.
+          envFrom:
+            - configMapRef:
+                name: app-memoire-config
+            - secretRef:
+                name: app-memoire-secrets
+
+          # alembic.ini lit script_location = %(here)s/alembic
+          # (cf. alembic.ini ligne 8). La commande "upgrade
+          # head" applique toutes les migrations non encore
+          # enregistrées dans la table alembic_version.
+          # Idempotente : un re-run sans nouvelle migration
+          # est instantané (pas de DDL, juste une lecture de
+          # alembic_version).
+          command:
+            - alembic
+            - upgrade
+            - head
+
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"

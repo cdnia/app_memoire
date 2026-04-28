@@ -15,15 +15,24 @@
 #    dimensionnée pour 2 réplicas).
 #  - Point de départ pour les expérimentations HPA.
 #
-# Pourquoi deux initContainers :
-#  - 1er (wait-for-postgres) : boucle pg_isready jusqu'à ce
-#    que la base accepte des connexions. Utilise l'image
-#    postgres officielle (déjà sur les nodes).
-#  - 2nd (alembic-migrations) : applique les migrations
-#    Alembic sur la DB. Utilise l'image backend.
-#  - K8s exécute les initContainers SÉQUENTIELLEMENT, dans
-#    l'ordre déclaré ; le conteneur principal ne démarre
-#    qu'après leur succès.
+# Pourquoi un seul initContainer (et plus deux) :
+#  - Sous-étape 6g initiale : on avait DEUX initContainers,
+#    wait-for-postgres + alembic-migrations. Avec 2 réplicas
+#    backend, les deux initContainers alembic-migrations
+#    s'exécutaient EN PARALLÈLE et causaient une race
+#    condition sur CREATE TABLE alembic_version, observée
+#    dans les logs PostgreSQL ("duplicate key value
+#    violates unique constraint pg_type_typname_nsp_index").
+#  - Refactoring vers un Job dédié (k8s/jobs/alembic-
+#    migrate-job.yaml) avec parallelism=1 résout
+#    définitivement la race.
+#  - Conséquence : le backend ne migre PLUS la DB lui-même.
+#    L'opérateur (ou le script deploy-app.sh) doit lancer
+#    le Job db-migrate AVANT que les pods backend
+#    deviennent Ready. Tant que la migration n'est pas
+#    appliquée, /readyz renvoie 503 (la table students
+#    n'existe pas) et les pods restent dans le Service
+#    sans recevoir de trafic.
 #
 # Pourquoi envFrom (pas valueFrom répété) :
 #  - Injecte toutes les clés UPPER de la ConfigMap et du
@@ -93,7 +102,7 @@ spec:
       # Autoscaler aux étapes 9-10 si on en arrive là.
 
       # securityContext au niveau pod : appliqué à tous les
-      # conteneurs (initContainers + conteneur principal).
+      # conteneurs (initContainer + conteneur principal).
       # UID 10001 = utilisateur "appuser" du Dockerfile backend
       # (vérifié empiriquement en commande 319 :
       # docker run --entrypoint="" app-memoire-backend:dev
@@ -110,13 +119,14 @@ spec:
         fsGroup: 10001
 
       # ----------------------------------------------
-      # Init Containers (séquentiels)
+      # Init Container : attendre PostgreSQL
       # ----------------------------------------------
+      # Le seul initContainer du pod. Le précédent
+      # initContainer alembic-migrations a été déplacé vers
+      # un Job dédié (k8s/jobs/alembic-migrate-job.yaml)
+      # pour résoudre la race condition lors du démarrage
+      # parallèle de plusieurs réplicas backend.
       initContainers:
-        # 1) Attente de PostgreSQL.
-        # Utilise l'image postgres officielle qui embarque
-        # pg_isready. On boucle toutes les 2s jusqu'à ce que
-        # la base accepte des connexions, puis on sort.
         - name: wait-for-postgres
           image: postgres:18.3-trixie@sha256:78481659c47e862334611ccdaf7c369c986b3046da9857112f3b309114a65fb4
           imagePullPolicy: IfNotPresent
@@ -147,35 +157,6 @@ spec:
             limits:
               cpu: "100m"
               memory: "64Mi"
-
-        # 2) Migrations Alembic.
-        # Utilise l'image backend qui contient déjà alembic
-        # (installé via requirements.txt) et le dossier
-        # backend/alembic/.
-        - name: alembic-migrations
-          image: app-memoire-backend:dev
-          imagePullPolicy: IfNotPresent
-          # workingDir omis : le Dockerfile backend met déjà
-          # WORKDIR /app, où vit alembic.ini.
-          envFrom:
-            - configMapRef:
-                name: app-memoire-config
-            - secretRef:
-                name: app-memoire-secrets
-          command:
-            - sh
-            - -c
-            - |
-              echo "Running Alembic migrations..."
-              alembic upgrade head
-              echo "Migrations applied."
-          resources:
-            requests:
-              cpu: "100m"
-              memory: "128Mi"
-            limits:
-              cpu: "500m"
-              memory: "256Mi"
 
       # ----------------------------------------------
       # Conteneur principal
@@ -227,7 +208,9 @@ spec:
           # (check_database_connection() dans main.py
           # lignes 213-225) ; échec => retire du Service mais
           # ne tue pas le pod. Évite les restart loops si
-          # la DB a un hoquet temporaire.
+          # la DB a un hoquet temporaire ou si les migrations
+          # n'ont pas encore été appliquées par le Job
+          # k8s/jobs/alembic-migrate-job.yaml.
           readinessProbe:
             httpGet:
               path: /readyz
