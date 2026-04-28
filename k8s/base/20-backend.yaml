@@ -181,14 +181,15 @@ spec:
             - secretRef:
                 name: app-memoire-secrets
 
-          # Resources alignées avec le tableau 2.3 du chapitre 2.
-          # request CPU 200m est CRITIQUE pour HPA stratégie S1 :
-          # avec une cible 70%, le scaling déclenche au-dessus de
-          # 140m d'utilisation par pod (HPA calcule usage/request).
+# Resources alignées avec le tableau 2.3 du chapitre 2 :
+          # FastAPI requests {cpu: 100m, mem: 128Mi}, limits
+          # {cpu: 500m, mem: 512Mi}. Avec target HPA 70%, le scaling
+          # déclenche au-dessus de 70m d'utilisation par pod (calcul
+          # HPA = usage / request).
           resources:
             requests:
-              cpu: "200m"
-              memory: "256Mi"
+              cpu: "100m"
+              memory: "128Mi"
             limits:
               cpu: "500m"
               memory: "512Mi"
