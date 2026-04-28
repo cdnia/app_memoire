@@ -92,6 +92,23 @@ spec:
       # sur les nodes disponibles, et déclencher Cluster
       # Autoscaler aux étapes 9-10 si on en arrive là.
 
+      # securityContext au niveau pod : appliqué à tous les
+      # conteneurs (initContainers + conteneur principal).
+      # UID 10001 = utilisateur "appuser" du Dockerfile backend
+      # (vérifié empiriquement en commande 319 :
+      # docker run --entrypoint="" app-memoire-backend:dev
+      # id appuser retourne uid=10001(appuser)).
+      # runAsNonRoot=true : kubelet refuse explicitement de
+      # démarrer le pod si l'UID effectif vaut 0.
+      # fsGroup=10001 : les volumes éventuels (rien ici, mais
+      # principe défensif) appartiendraient au groupe appuser.
+      # Décision session 3 §499-501.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+
       # ----------------------------------------------
       # Init Containers (séquentiels)
       # ----------------------------------------------
@@ -134,7 +151,7 @@ spec:
         # 2) Migrations Alembic.
         # Utilise l'image backend qui contient déjà alembic
         # (installé via requirements.txt) et le dossier
-        # backend/migrations/.
+        # backend/alembic/.
         - name: alembic-migrations
           image: app-memoire-backend:dev
           imagePullPolicy: IfNotPresent
@@ -181,7 +198,7 @@ spec:
             - secretRef:
                 name: app-memoire-secrets
 
-# Resources alignées avec le tableau 2.3 du chapitre 2 :
+          # Resources alignées avec le tableau 2.3 du chapitre 2 :
           # FastAPI requests {cpu: 100m, mem: 128Mi}, limits
           # {cpu: 500m, mem: 512Mi}. Avec target HPA 70%, le scaling
           # déclenche au-dessus de 70m d'utilisation par pod (calcul
