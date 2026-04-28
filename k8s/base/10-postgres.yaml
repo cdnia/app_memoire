@@ -1,0 +1,217 @@
+# k8s/base/10-postgres.yaml
+# ============================================================
+# PostgreSQL 18 déployé en StatefulSet avec un Service headless.
+#
+# Pourquoi StatefulSet et pas Deployment :
+#  - Persistance via volumeClaimTemplates : chaque pod a son
+#    propre PVC, qui survit à sa destruction.
+#  - Identité réseau stable : le pod s'appelle "postgres-0" et
+#    son FQDN "postgres-0.postgres.app-memoire.svc.cluster.local"
+#    pointe toujours sur le même PVC.
+#  - Ordonnancement séquentiel : si on passait à 3 réplicas
+#    (réplication streaming), postgres-1 attendrait que
+#    postgres-0 soit Ready.
+#
+# Pourquoi 1 réplica :
+#  - Le mémoire évalue l'autoscaling des pods APPLICATIFS, pas
+#    la haute disponibilité de la base. Un primaire suffit.
+#  - HA PostgreSQL est un sujet en soi (Patroni, repmgr, CNPG).
+#
+# Pourquoi pinning par digest :
+#  - Cohérence avec la décision session 3 §D-K3 (kindest/node
+#    pinné par sha256). Discipline méthodologique pour
+#    reproductibilité du mémoire.
+#  - postgres:18.3-trixie peut être ré-tagué côté Docker Hub ;
+#    le digest, lui, est immuable.
+#
+# Pourquoi mountPath = /var/lib/postgresql (PAS /data) :
+#  - PG 18 a déplacé PGDATA vers /var/lib/postgresql/18/docker
+#    et VOLUME vers /var/lib/postgresql (breaking change v18).
+#  - Doc officielle Docker Hub :
+#    https://hub.docker.com/_/postgres
+# ============================================================
+
+# ---------- Service headless ----------
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: app-memoire
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # clusterIP: None => Service headless.
+  # Pas d'IP virtuelle ; le DNS renvoie directement les IPs
+  # des pods. Indispensable pour la résolution stable
+  # postgres-0.postgres.app-memoire.svc.cluster.local.
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+      protocol: TCP
+
+---
+# ---------- StatefulSet ----------
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: app-memoire
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # serviceName DOIT matcher exactement le nom du Service
+  # ci-dessus. Sinon les FQDN postgres-N.postgres ne se
+  # résolvent pas (erreur silencieuse classique).
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  template:
+    metadata:
+      labels:
+        # DOIT matcher selector.matchLabels ci-dessus ET
+        # selector du Service (cohérence triple).
+        app.kubernetes.io/name: postgres
+        app.kubernetes.io/component: database
+        app.kubernetes.io/part-of: memoire-m2-autoscaling
+    spec:
+      # nodeSelector aligne avec session 3 §D-K6 :
+      # seul app-memoire-worker2 porte database=true.
+      # Conséquence : le pod postgres-0 atterrit toujours sur
+      # ce node, isolé des charges applicatives.
+      nodeSelector:
+        database: "true"
+
+      # securityContext au niveau pod : applique fsGroup au
+      # PVC monté avant le démarrage des conteneurs.
+      # UID 999 = utilisateur "postgres" de l'image officielle.
+      # Sans fsGroup, le volume serait possédé par root et
+      # postgres ne pourrait pas y écrire => CrashLoopBackOff.
+      securityContext:
+        fsGroup: 999
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
+
+      # terminationGracePeriodSeconds : le scheduler envoie
+      # SIGTERM, postgres flush le WAL et ferme proprement,
+      # puis SIGKILL après ce délai. 60s est confortable pour
+      # un pod sans réplication.
+      terminationGracePeriodSeconds: 60
+
+      containers:
+        - name: postgres
+          # Image pinnée par digest sha256 (capturé en cmd 301).
+          # Le tag 18.3-trixie est gardé à côté du digest pour
+          # la lisibilité humaine ; containerd se base sur le
+          # digest pour résoudre l'image.
+          image: postgres:18.3-trixie@sha256:78481659c47e862334611ccdaf7c369c986b3046da9857112f3b309114a65fb4
+
+          # IfNotPresent : utilise l'image dans le containerd
+          # local (chargée en cmd 302). Si on mettait Always,
+          # kubelet tenterait un appel à Docker Hub qui
+          # échouerait dans un kind hors-ligne.
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: postgres
+              containerPort: 5432
+              protocol: TCP
+
+          # Variables consommées par docker-entrypoint.sh au
+          # premier démarrage (initdb + createuser + createdb).
+          # Ne sont effectives QUE si PGDATA est vide.
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: app-memoire-config
+                  key: POSTGRES_USER
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef:
+                  name: app-memoire-config
+                  key: POSTGRES_DB
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-memoire-secrets
+                  key: POSTGRES_PASSWORD
+
+          # Resources alignées avec le tableau 2.3 du chapitre 2.
+          # Ces valeurs serviront aussi de référence au VPA
+          # Recommender en stratégie S3 (étape 9).
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+
+          # Probes via pg_isready (outil officiel PostgreSQL,
+          # connexion TCP + handshake protocole, sans query SQL).
+          # -U appuser car l'utilisateur par défaut "postgres"
+          # n'a pas de password configuré dans cette image.
+          livenessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - appuser
+                - -d
+                - app_memoire
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - appuser
+                - -d
+                - app_memoire
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+          volumeMounts:
+            # mountPath aligné avec PG 18 : la VOLUME définie
+            # par l'image est /var/lib/postgresql, et PGDATA
+            # est /var/lib/postgresql/18/docker (sous-dossier).
+            - name: data
+              mountPath: /var/lib/postgresql
+
+  # volumeClaimTemplates : K8s crée un PVC par pod ordinal,
+  # nommé "data-postgres-0", qui survit à la destruction
+  # du pod. Au redémarrage, postgres-0 retrouve son volume.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/name: postgres
+          app.kubernetes.io/component: database
+          app.kubernetes.io/part-of: memoire-m2-autoscaling
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        # storageClassName: standard est la classe par défaut
+        # de kind (rancher.io/local-path-provisioner,
+        # WaitForFirstConsumer). Confirmée en session 3 §3.
+        storageClassName: standard
+        resources:
+          requests:
+            storage: 1Gi
