@@ -1,0 +1,65 @@
+# k8s/base/kustomization.yaml
+# ============================================================
+# Agrégation Kustomize des ressources de base de l'application.
+#
+# Usage :
+#   kubectl apply -k k8s/base/
+#   kubectl kustomize k8s/base/  # rendu sans appliquer
+#
+# Cette base couvre les ressources PERMANENTES :
+#  - Namespace, ConfigMap, Secret (00-02)
+#  - StatefulSet PostgreSQL + Service headless (10)
+#  - Deployment FastAPI + Service ClusterIP (20)
+#  - Deployment Frontend + Service ClusterIP (30)
+#
+# Le Job de seed (k8s/jobs/seed-job.yaml) est volontairement
+# EXCLU : c'est une opération one-shot lancée manuellement
+# après le premier `apply -k`, pas une ressource permanente.
+#
+# Pourquoi pas de transformations communes :
+#  - labels : tous nos manifestes ont déjà app.kubernetes.io/*
+#    explicitement. Ajouter labels: au niveau kustomization
+#    créerait de la duplication sans bénéfice. Les overlays
+#    futurs (étape 9, par stratégie d'autoscaling) en
+#    introduiront alors avec includeSelectors: false pour
+#    éviter de modifier les selectors immutables.
+#  - images : digest postgres pinné dans 10-postgres.yaml,
+#    tags :dev pour backend/frontend dans 20- et 30-.
+#    Les overlays futurs pourront overrider via images: si
+#    on bascule sur des registries externes (étape 8 CI/CD).
+#  - replicas : pilotés par les manifestes de base. À l'étape
+#    9, le HPA contrôlera dynamiquement le replicas du backend.
+#  - patches : pas de modifications dynamiques nécessaires
+#    pour la base.
+#
+# Référence : https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/
+# Version Kustomize utilisée : v5.7.1 (embarquée dans
+# kubectl v1.35.0, vérifié en commande 327).
+# ============================================================
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Métadonnées informatives. Kustomize les ignore mais elles
+# servent à un humain qui parse le fichier.
+metadata:
+  name: app-memoire-base
+  annotations:
+    memoire.thesis/chapter: "3"
+    memoire.thesis/sub-step: "6f"
+    memoire.thesis/component: "k8s-base-aggregation"
+
+# namespace: filet de sécurité. Tous les manifestes ont déjà
+# `namespace: app-memoire` mais Kustomize l'imposerait quand
+# même si un fichier en avait un autre par erreur.
+namespace: app-memoire
+
+# Ordre de la liste : cosmétique pour humains. Kustomize lui
+# génère les manifestes finaux dans l'ordre où l'API server
+# les accepte (résolution des dépendances).
+resources:
+  - 00-namespace.yaml
+  - 01-configmap.yaml
+  - 02-secret.yaml
+  - 10-postgres.yaml
+  - 20-backend.yaml
+  - 30-frontend.yaml
