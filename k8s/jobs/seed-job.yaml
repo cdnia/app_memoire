@@ -1,0 +1,168 @@
+# k8s/jobs/seed-job.yaml
+# ============================================================
+# Job K8s one-shot pour peupler la base PostgreSQL avec le
+# dataset déterministe (48 sujets, 50 étudiants, 500 notes).
+#
+# Pourquoi un Job et pas un initContainer du backend :
+#  - Découplage : le seed est une opération volontaire, pas
+#    automatique à chaque rolling update du backend.
+#  - Idempotence avec --reset : reset+seed garantit un état
+#    DB connu, indispensable avant les tests E2E (étape 6g)
+#    et les expérimentations k6 (étape 10).
+#  - Traçabilité : un Job laisse un objet K8s (status, logs,
+#    durée) que l'on peut inspecter avec kubectl.
+#
+# Pourquoi placé dans k8s/jobs/ et PAS dans k8s/base/ :
+#  - Sépare ressources permanentes (Deployments, Services,
+#    StatefulSet) des opérations one-shot (Jobs).
+#  - Ne sera PAS agrégé par k8s/base/kustomization.yaml :
+#    le seed est lancé MANUELLEMENT après le premier
+#    `kubectl apply -k k8s/base/`, via :
+#       kubectl apply -f k8s/jobs/seed-job.yaml
+#
+# Pourquoi --reset systématique :
+#  - Un Job de seed n'a de sens que pour partir d'un état
+#    propre. Pour ajouter des données sans wipe, on créerait
+#    un autre Job (db-augment) avec un autre nom.
+#  - Le seed lui-même est idempotent (skip silencieux si la
+#    DB contient déjà des students), donc relancer le Job
+#    sans --reset ne ferait rien d'utile.
+#
+# Pourquoi backoffLimit: 3 (défaut K8s = 6) :
+#  - Une opération de seed qui échoue 3 fois a un problème
+#    de fond (DB inaccessible, mauvais credentials, schéma
+#    cassé) qu'aucune retry ne résoudra.
+#
+# Pourquoi ttlSecondsAfterFinished: 600 :
+#  - Le Job (et son pod) sont supprimés 10 min après la
+#    complétion. Laisse le temps de récupérer les logs
+#    (kubectl logs job/db-seed -n app-memoire) puis nettoie.
+# ============================================================
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-seed
+  namespace: app-memoire
+  labels:
+    app.kubernetes.io/name: db-seed
+    app.kubernetes.io/component: seed
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  # backoffLimit : nb max de pods en échec avant que le Job
+  # soit marqué Failed. Voir doc K8s :
+  # https://kubernetes.io/docs/concepts/workloads/controllers/job/#pod-backoff-failure-policy
+  backoffLimit: 3
+
+  # ttlSecondsAfterFinished : nettoyage automatique après
+  # complétion. Préserve l'observabilité court-terme.
+  # Disponible stable depuis K8s v1.23 :
+  # https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/
+  ttlSecondsAfterFinished: 600
+
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: db-seed
+        app.kubernetes.io/component: seed
+        app.kubernetes.io/part-of: memoire-m2-autoscaling
+    spec:
+      # restartPolicy: OnFailure (et non Never).
+      # Sur OnFailure, kubelet redémarre le CONTENEUR au sein
+      # du même pod en cas d'exit code non-zéro. Plus rapide
+      # qu'un nouveau pod (Never) car pas de re-scheduling.
+      # Pour un seed idempotent (--reset au début), c'est sûr.
+      restartPolicy: OnFailure
+
+      # securityContext aligné session 3 §501.
+      # UID 10001 = utilisateur "appuser" du Dockerfile
+      # backend (vérifié empiriquement en commande 319 :
+      # docker run app-memoire-backend:dev id appuser).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+
+      # ----------------------------------------------
+      # initContainer : attendre PostgreSQL
+      # ----------------------------------------------
+      # Identique à celui du Deployment backend : si le Job
+      # est lancé pendant un redémarrage de postgres-0, on
+      # attend que la base accepte des connexions plutôt que
+      # de crasher avec OperationalError.
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:18.3-trixie@sha256:78481659c47e862334611ccdaf7c369c986b3046da9857112f3b309114a65fb4
+          imagePullPolicy: IfNotPresent
+          # securityContext local : l'image postgres tourne
+          # comme UID 999 par défaut. On override avec 10001
+          # pour cohérence avec le pod (sinon kubelet
+          # bloquerait avec runAsNonRoot et fsGroup mismatch).
+          # Note : pg_isready est un binaire statique qui
+          # n'a pas besoin de fichiers locaux donc l'UID
+          # n'a aucun impact fonctionnel.
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 10001
+          envFrom:
+            - configMapRef:
+                name: app-memoire-config
+          command:
+            - sh
+            - -c
+            - |
+              echo "Waiting for PostgreSQL at ${POSTGRES_HOST}:${POSTGRES_PORT}..."
+              until pg_isready -h "${POSTGRES_HOST}" -p "${POSTGRES_PORT}" -U "${POSTGRES_USER}" -d "${POSTGRES_DB}"; do
+                echo "PostgreSQL not ready, retrying in 2s..."
+                sleep 2
+              done
+              echo "PostgreSQL is ready."
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "32Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
+
+      # ----------------------------------------------
+      # Conteneur principal : le seed
+      # ----------------------------------------------
+      containers:
+        - name: db-seed
+          image: app-memoire-backend:dev
+          imagePullPolicy: IfNotPresent
+
+          # Variables d'env : ConfigMap (host, port, db,
+          # user, paramètres app) + Secret (password DB).
+          # Le script seed_db.py lit Settings via
+          # app.config.get_settings(), qui consomme ces vars.
+          envFrom:
+            - configMapRef:
+                name: app-memoire-config
+            - secretRef:
+                name: app-memoire-secrets
+
+          # Commande : --reset pour repartir d'un état propre.
+          # python -m est important pour que les imports
+          # relatifs ("from app.database import ...") soient
+          # résolus correctement.
+          command:
+            - python
+            - -m
+            - scripts.seed_db
+            - --reset
+
+          # Resources : seed est plus consommateur que les
+          # initContainers ordinaires (600 INSERTs en une
+          # transaction, hash bcrypt-like inutile ici mais
+          # encodage UTF-8 + génération PRNG). Limites
+          # généreuses mais bornées.
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
