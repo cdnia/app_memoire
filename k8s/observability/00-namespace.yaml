@@ -1,0 +1,27 @@
+# k8s/observability/00-namespace.yaml
+# ------------------------------------------------------------
+# Namespace dédié à la stack d'observabilité (Prometheus, Grafana,
+# Loki, Alloy, postgres-exporter) du chapitre 3 § étape 7 du mémoire.
+#
+# Pourquoi un namespace séparé d'app-memoire :
+#  - Isolation : les composants d'observabilité ont un cycle de vie
+#    distinct des composants applicatifs. Ils sont déployés une fois
+#    et ne sont pas "--clean"-és pendant les expérimentations de
+#    l'étape 9 (vs. app-memoire qui est redéployée à chaque cycle).
+#  - Convention de l'écosystème : kube-prometheus-stack, Loki et
+#    Alloy sont conventionnellement déployés dans un namespace
+#    dédié "monitoring" (cf. README officiels des charts).
+#  - Sélecteurs cross-namespace : les ServiceMonitors déployés ici
+#    pourront cibler les pods d'app-memoire via les selectors
+#    Kubernetes natifs (sous-étapes 7f / 7g / 7h).
+# ------------------------------------------------------------
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    # Labels recommandés par la documentation officielle Kubernetes
+    # https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/
+    app.kubernetes.io/name: monitoring
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kustomize
