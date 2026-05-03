@@ -1,0 +1,192 @@
+# k8s/observability/kube-prometheus-stack-values.yaml
+# ============================================================================
+# Helm values for kube-prometheus-stack 84.4.0 — chapter 3 § step 7.
+#
+# Purpose
+# -------
+# Override defaults of the upstream chart to fit the constraints of a local
+# kind cluster (4 nodes, see k8s/cluster/kind-config.yaml) used as a thesis
+# experimentation lab. Every override is justified inline.
+#
+# Source of truth for default values:
+#   /tmp/kps-inspect/kube-prometheus-stack/values.yaml
+#   (extracted from the vendored chart tarball
+#    k8s/observability/charts/kube-prometheus-stack-84.4.0.tgz)
+#
+# Cross-references
+# ----------------
+# * Arbitrages A1–A7 of session 5 sub-step 7a.
+# * Decisions D1–D8 of session 5 sub-step 7d.
+# * userMemories: lifecycle isolation, observability on dedicated node,
+#   port-forward unsuitable for load testing (Grafana exception: read-only
+#   browser access, not under load).
+# ============================================================================
+
+# ----------------------------------------------------------------------------
+# Alertmanager — DISABLED.
+# Arbitrage A5: this is an autoscaling thesis, not an alerting thesis.
+# Disabling saves ~80Mi RAM and a Pod slot on Worker 3 (workload=observability).
+# ----------------------------------------------------------------------------
+alertmanager:
+  enabled: false
+
+# ----------------------------------------------------------------------------
+# Grafana — visualization frontend.
+# ----------------------------------------------------------------------------
+grafana:
+  enabled: true
+  # Default user remains "admin"; we set a deterministic password to avoid the
+  # random-secret pattern that complicates reproducibility.
+  # CAUTION: in a production setting, this would live in a Secret, not in
+  # values.yaml. Acceptable here because the cluster is local-only and the
+  # values file is committed to a private research repo.
+  adminUser: admin
+  adminPassword: "memoire-m2-2026"
+  # ClusterIP service — accessed through `kubectl port-forward` from the host
+  # (see scripts/port-forward-observability.sh planned in sub-step 7k).
+  # Rationale (D6 of session 5 sub-step 7d):
+  # the kind-config.yaml currently declares no extraPortMappings, so a NodePort
+  # would not be reachable from the host browser without recreating the
+  # cluster. The "port-forward unsuitable" principle of userMemories applies
+  # to load-tested endpoints (k6 -> backend); Grafana is read-only browser
+  # access, not under load.
+  service:
+    type: ClusterIP
+  # Pin Grafana to Worker 3 (the dedicated observability node).
+  nodeSelector:
+    workload: observability
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 512Mi
+  # Persist dashboards and Grafana state across pod restarts.
+  persistence:
+    enabled: true
+    type: pvc
+    storageClassName: standard
+    accessModes:
+      - ReadWriteOnce
+    size: 1Gi
+  # The chart bundles ~30 default dashboards (Kubernetes API server, kubelet,
+  # node-exporter, kube-state-metrics, etc.). We keep them — they are exactly
+  # the dashboards we need for chapter 4 (resource consumption analysis).
+  defaultDashboardsEnabled: true
+
+# ----------------------------------------------------------------------------
+# Prometheus Operator — controller that manages Prometheus, ServiceMonitor,
+# PodMonitor, PrometheusRule CRDs.
+# ----------------------------------------------------------------------------
+prometheusOperator:
+  nodeSelector:
+    workload: observability
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+# ----------------------------------------------------------------------------
+# kube-state-metrics — exposes Kubernetes object state as Prometheus metrics.
+# Light component, kept on default placement (any worker node) since it has
+# no specific affinity with observability vs. application workload.
+# ----------------------------------------------------------------------------
+kubeStateMetrics:
+  enabled: true
+
+# ----------------------------------------------------------------------------
+# node-exporter — exposes node-level metrics (CPU, memory, disk, network).
+# Deployed as a DaemonSet (one Pod per node), so nodeSelector is intentionally
+# NOT applied here: we WANT metrics from every node, including application
+# nodes (Worker 1, Worker 2) for the experiments.
+# ----------------------------------------------------------------------------
+nodeExporter:
+  enabled: true
+
+# ----------------------------------------------------------------------------
+# Prometheus — the time-series database itself.
+# ----------------------------------------------------------------------------
+prometheus:
+  enabled: true
+  # ClusterIP service — same rationale as Grafana service (D6).
+  # Will be port-forwarded from the host for ad-hoc PromQL queries.
+  service:
+    type: ClusterIP
+  # The actual Prometheus instance configuration (CRD spec).
+  prometheusSpec:
+    # ----------------------- Scrape & evaluation -----------------------
+    # Arbitrage A3: 30s is the sweet spot for academic experiments.
+    # Matches the kubelet metrics pipeline (~15s on the kubelet side) without
+    # generating sub-minute noise for HPA/VPA/CA reaction-time studies.
+    scrapeInterval: "30s"
+    evaluationInterval: "30s"
+
+    # ----------------------- Retention -----------------------
+    # Arbitrage A4: 15 days is comfortable for replaying step 9 experiments
+    # post-mortem without saturating the local-path PVC. Sized accordingly
+    # in storageSpec below.
+    retention: "15d"
+
+    # ----------------------- Selectors -----------------------
+    # Decision D5: scoop up ALL ServiceMonitor / PodMonitor / Probe / Rule /
+    # ScrapeConfig resources in the cluster, regardless of their labels.
+    # Without these overrides, the chart would default to selecting only
+    # objects labelled `release: <release-name>`, which would force every
+    # ServiceMonitor we deploy in step 7f/7g/7h/7i to carry an extra label
+    # — convenient to forget, painful to debug.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelector: {}
+    podMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelector: {}
+    probeSelectorNilUsesHelmValues: false
+    probeSelector: {}
+    ruleSelectorNilUsesHelmValues: false
+    ruleSelector: {}
+    scrapeConfigSelectorNilUsesHelmValues: false
+    scrapeConfigSelector: {}
+
+    # ----------------------- Placement -----------------------
+    # Pin Prometheus to Worker 3 alongside Grafana. Critical for experimental
+    # validity: keeping the metrics pipeline off the application nodes
+    # ensures it does not steal CPU/memory from the workloads under test
+    # (kind-config.yaml lines 69-72 explicitly justify this isolation).
+    nodeSelector:
+      workload: observability
+
+    # ----------------------- Resources -----------------------
+    # Decision D7: dimensioning derived from the official Prometheus docs
+    # (~1-2 KiB RAM per active series). With ~10-15 ServiceMonitors planned
+    # (apiserver + kubelet + node-exporter + kube-state-metrics + 3
+    # application services) and a 30s scrape over 15 days, expected steady
+    # state is ~50-150K active series ≈ 100-300 Mi real usage.
+    # The 2Gi limit gives a 10x safety margin against transient spikes
+    # without monopolizing Worker 3 memory.
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+
+    # ----------------------- Storage -----------------------
+    # Decision D8: 10 GiB PVC on the kind default StorageClass (standard,
+    # backed by rancher.io/local-path, mode WaitForFirstConsumer).
+    # Sizing rationale: 100K series x 1 sample/30s x 86400s/day x 15 days
+    # ~= 4.3B samples; at ~1.3 bytes/sample compressed, ~6-9 GiB raw + index.
+    # 10 GiB leaves headroom; can be increased without recreating the
+    # StatefulSet by editing the PVC (allowVolumeExpansion is false on this
+    # StorageClass, so a manual delete-and-recreate would be needed —
+    # acceptable for a research lab).
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: standard
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 10Gi
