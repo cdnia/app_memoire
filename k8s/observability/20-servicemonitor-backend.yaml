@@ -1,0 +1,67 @@
+# k8s/observability/20-servicemonitor-backend.yaml
+# ============================================================================
+# ServiceMonitor declaring the FastAPI backend as a Prometheus scrape target.
+#
+# Chapter 3 § step 7f — sub-step "ServiceMonitor backend FastAPI".
+#
+# How it works
+# ------------
+# This is a Custom Resource of the Prometheus Operator. The Operator (running
+# in the monitoring namespace as part of kube-prometheus-stack) watches for
+# ServiceMonitor objects, generates the corresponding Prometheus scrape_config
+# entries on the fly, and reloads Prometheus.
+#
+# The kube-prometheus-stack release was configured (sub-step 7d, decision D5)
+# with `serviceMonitorSelector: {}` and
+# `serviceMonitorSelectorNilUsesHelmValues: false`, so this ServiceMonitor is
+# picked up regardless of the labels it carries — no `release: kps` label
+# required.
+#
+# Cross-namespace scraping
+# ------------------------
+# This ServiceMonitor lives in the `monitoring` namespace (along with the
+# Prometheus Operator and the rest of the observability stack), but it
+# targets the `backend` Service in the `app-memoire` namespace. The
+# `namespaceSelector.matchNames` block enables this cross-namespace scrape.
+# Documented at:
+# https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api-reference/api.md#monitoring.coreos.com/v1.NamespaceSelector
+#
+# Endpoint contract
+# -----------------
+# The backend exposes Prometheus metrics at GET /metrics, port 8000,
+# using prometheus-fastapi-instrumentator. Verified empirically in
+# sub-step 7f (curl from the Prometheus pod returned the standard
+# Python/process/HTTP exposition format).
+# ============================================================================
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: backend
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: backend
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # Select the Service to scrape. The backend Service in app-memoire carries
+  # the label app.kubernetes.io/name=backend (verified by
+  # `kubectl get svc backend -n app-memoire -o yaml`).
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: backend
+  # Look for matching Services in the app-memoire namespace.
+  namespaceSelector:
+    matchNames:
+      - app-memoire
+  # Scrape configuration. Using the named port "http" rather than the
+  # numeric value 8000 — more robust to future port renumbering of the
+  # backend Service.
+  endpoints:
+    - port: http
+      path: /metrics
+      # Explicit interval: matches the global scrapeInterval (30s) set in
+      # kube-prometheus-stack-values.yaml. Stating it here documents the
+      # contract and survives any future per-ServiceMonitor override.
+      interval: 30s
+      scrapeTimeout: 10s
