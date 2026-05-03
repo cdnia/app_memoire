@@ -1,0 +1,59 @@
+# k8s/observability/21-servicemonitor-frontend.yaml
+# ============================================================================
+# ServiceMonitor declaring the static-web-server (SWS) frontend as a
+# Prometheus scrape target.
+#
+# Chapter 3 § step 7g — sub-step "ServiceMonitor frontend SWS".
+#
+# Empirical validation (sub-step 7g, command 423)
+# -----------------------------------------------
+# SWS exposes /metrics natively (enabled by SERVER_METRICS=true in the
+# frontend Dockerfile). The endpoint produces standard Prometheus exposition
+# format: lines starting with `# HELP`, `# TYPE`, then metric samples.
+# Useful metrics observed:
+#   * sws_http_connections_active   (gauge)   — active HTTP connections
+#   * sws_http_requests_inflight    (gauge)   — requests currently processed
+#   * sws_http_requests_total       (counter) — total HTTP requests
+#   * sws_http_request_duration_seconds (histogram, 17 buckets)
+# These metrics will be candidates for the HPA custom-metrics strategy
+# (S2) in chapter 3 § step 9.
+#
+# Naming
+# ------
+# Filename prefixed "21-" to follow the ordering convention of the
+# observability directory:
+#   00-namespace.yaml             (the monitoring namespace)
+#   20-servicemonitor-backend.yaml
+#   21-servicemonitor-frontend.yaml
+#   (22-... reserved for postgres-exporter ServiceMonitor in sub-step 7h)
+# ============================================================================
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: frontend
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: frontend
+    app.kubernetes.io/component: web
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # Select the frontend Service in app-memoire by its distinctive label.
+  # Verified empirically: `kubectl get svc frontend -n app-memoire -o yaml`
+  # shows the four standard recommended labels, with
+  # `app.kubernetes.io/name=frontend` as the unique identifier.
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: frontend
+  # Cross-namespace scrape: the ServiceMonitor lives in monitoring/, the
+  # target Service lives in app-memoire/.
+  namespaceSelector:
+    matchNames:
+      - app-memoire
+  endpoints:
+    # Use the named port "http" rather than the numeric 8080 — robust to
+    # any future port renumbering of the frontend Service.
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
