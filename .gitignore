@@ -79,6 +79,12 @@ frontend/.vite/
 # Archives Helm téléchargées localement
 charts/*.tgz
 **/charts/*.tgz
+# Exception : les charts d'observabilité du chapitre 3 § étape 7
+# sont délibérément vendorés (committés) pour garantir la
+# reproductibilité du mémoire à long terme, indépendamment de la
+# disponibilité des dépôts upstream prometheus-community,
+# grafana-community et grafana.
+!k8s/observability/charts/*.tgz
 
 # Fichiers kubeconfig (contiennent des tokens d'authentification)
 kubeconfig
