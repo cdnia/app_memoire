@@ -1,0 +1,118 @@
+# k8s/observability/postgres-exporter-values.yaml
+# ============================================================================
+# Helm values for prometheus-postgres-exporter 7.5.2 — chapter 3 § step 7h.
+#
+# Purpose
+# -------
+# Deploy the Prometheus PostgreSQL exporter as a SEPARATE Deployment in the
+# monitoring namespace (decision A6 from session 5 sub-step 7a), connecting
+# to the PostgreSQL StatefulSet running in app-memoire/.
+#
+# Why a separate Deployment instead of a sidecar in the StatefulSet
+# -----------------------------------------------------------------
+# * Lifecycle isolation: the exporter is part of the observability stack
+#   and stays up during step 9 experiments while app-memoire is "--clean"-ed
+#   between cycles. A sidecar would die with each PG StatefulSet teardown.
+# * Avoid editing 10-postgres.yaml which is stable and validated since
+#   sub-step 6b of session 4.
+# * The chart bundles a clean ServiceMonitor and standard Grafana
+#   dashboard that work out-of-the-box with this Deployment topology.
+#
+# Source of truth for default values:
+#   /tmp/pe-inspect/prometheus-postgres-exporter/values.yaml
+#   (extracted from the vendored chart tarball
+#    k8s/observability/charts/prometheus-postgres-exporter-7.5.2.tgz)
+#
+# Cross-references
+# ----------------
+# * Decisions D9 (placement: monitoring), D10 (credentials in clear via
+#   values.yaml — Option I), D11 (built-in serviceMonitor.enabled=true)
+#   from session 5 sub-step 7h.
+# * Credentials sourced empirically from the live cluster (sub-step 7h
+#   commands 437 and 438):
+#     - User:     appuser           (ConfigMap app-memoire-config)
+#     - Database: app_memoire       (ConfigMap app-memoire-config)
+#     - Password: academic_secret_k8s_password
+#                 (Secret app-memoire-secrets, base64-decoded)
+#     - Host:     postgres.app-memoire.svc.cluster.local
+#                 (cross-namespace FQDN)
+#
+# DETTE DE SÉCURITÉ ASSUMÉE
+# -------------------------
+# The PG password lives in clear in this YAML, committed to Git. This is
+# acceptable because:
+# * The same password is already in clear in k8s/base/02-secret.yaml
+#   (line 45 comment documents the value).
+# * The cluster is local-only (kind), used solely for thesis
+#   experimentation — no real user data, no Internet exposure.
+# * Hardening this in a production setting would use Sealed Secrets,
+#   External Secrets Operator, or a Secret mirror in monitoring/ that
+#   the deploy-observability.sh script copies at deploy time.
+# This dette is to be mentioned in chapter 3 § step 7 LaTeX.
+# ============================================================================
+
+# ---------- Replicas ----------
+# A single replica is enough for our local kind lab. The exporter is
+# stateless, idempotent, and lightweight (~30Mi RAM steady state).
+replicaCount: 1
+
+# ---------- Service ----------
+# Default ClusterIP, port 80 -> targetPort 9187, name "http". Matches the
+# pattern of backend and frontend Services for consistency with the
+# ServiceMonitor selectors of sub-steps 7f / 7g.
+# (No override needed — chart defaults are exactly what we want.)
+
+# ---------- ServiceMonitor ----------
+# Decision D11: rely on the chart-bundled ServiceMonitor rather than
+# writing 22-servicemonitor-postgres-exporter.yaml manually.
+# Three reasons:
+# 1. Less custom code in the repo.
+# 2. The ServiceMonitor selectors are guaranteed to align with the
+#    Service labels the chart creates (no risk of selector drift).
+# 3. The Prometheus Operator (sub-step 7d D5) scrapes ALL ServiceMonitors
+#    cluster-wide regardless of labels, so the chart-generated
+#    ServiceMonitor is picked up immediately.
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  timeout: 10s
+
+# ---------- Datasource (PostgreSQL connection) ----------
+# Decision D10 Option I: credentials in clear in values.yaml. See "DETTE
+# DE SÉCURITÉ ASSUMÉE" header above for justification.
+config:
+  datasource:
+    # FQDN of the PostgreSQL Service. Cross-namespace because the exporter
+    # lives in monitoring/ but PostgreSQL lives in app-memoire/. The
+    # short form "postgres" would not resolve here.
+    host: postgres.app-memoire.svc.cluster.local
+    port: "5432"
+    user: appuser
+    password: academic_secret_k8s_password
+    database: app_memoire
+    # No TLS on the PG StatefulSet (local lab, no certificates plumbing).
+    sslmode: disable
+
+# ---------- Placement ----------
+# Pin the exporter to Worker 3 (workload=observability), consistent with
+# the rest of the observability stack (sub-step 7d). Keeps the metrics
+# pipeline isolated from application workers (Worker 1, Worker 2) so the
+# exporter's CPU/memory footprint never competes with the workloads
+# under test in step 9.
+nodeSelector:
+  workload: observability
+
+# ---------- Resources ----------
+# The exporter is very light: it issues SQL queries to PG every scrape
+# (30s) and translates the results to Prometheus exposition format. No
+# in-memory state of significance. Empirical observations on similar
+# setups: ~10-30Mi RAM steady state, <50m CPU peaks during scrape.
+# Limits set generously to absorb any surprise without tightening too
+# much; requests sized for predictable scheduling.
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+  limits:
+    cpu: 100m
+    memory: 128Mi
