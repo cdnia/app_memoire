@@ -1,0 +1,203 @@
+# k8s/observability/loki-values.yaml
+# ============================================================================
+# Helm values for grafana-community/loki 13.5.0 — chapter 3 § step 7i.
+#
+# Purpose
+# -------
+# Deploy Grafana Loki as the log-aggregation backend of the observability
+# stack. Logs are pushed by Grafana Alloy (sub-step 7i-2, deployed via the
+# alloy-values.yaml file) and queried from Grafana via a datasource
+# auto-loaded by ConfigMap (sub-step 7i-3, file 30-grafana-datasource-loki.yaml).
+#
+# Deployment topology — SingleBinary mode
+# ---------------------------------------
+# Decision D12: Loki is deployed in SingleBinary mode (one Pod doing
+# distributor + ingester + querier + compactor + ruler at once). Reasons:
+# * Recommended upstream for ingestion < 100 GB/day (our cluster will
+#   produce a few MB/day at peak during k6 load tests).
+# * Single Pod = single PVC = single point to debug. Simplifies the
+#   research lab without sacrificing the experimental signal.
+# * Distributed mode would require >= 6 Pods (read, write, backend,
+#   gateway, etc.) with memberlist, gateway and cache infrastructure,
+#   none of which serve our purpose here.
+#
+# Storage — filesystem on PVC
+# ---------------------------
+# Decision D13: object storage backend is the kind-default StorageClass
+# (rancher.io/local-path), via a 5 GiB PVC. Loki keeps chunks under
+# /var/loki/chunks and the index under /var/loki/index. No MinIO, no S3,
+# no GCS — those would add a deployment footprint that contributes
+# nothing to our autoscaling study.
+#
+# Authentication — disabled
+# -------------------------
+# Decision D14: auth_enabled=false. Loki upstream defaults to multi-tenant
+# mode, which forces every client (Alloy, Grafana) to send an X-Scope-OrgID
+# header on each request. Pointless overhead for a single-tenant lab.
+#
+# Retention — 15 days
+# -------------------
+# Decision D15: retention aligned with Prometheus (sub-step 7d A4). The
+# compactor handles the retention sweep automatically.
+#
+# Placement — Worker 3
+# --------------------
+# Decision D16: nodeSelector workload=observability pins Loki to Worker 3,
+# alongside Prometheus and Grafana. The application Workers 1/2 must stay
+# free of observability load to keep step 9 measurements unbiased.
+#
+# Source of truth for default values:
+#   /tmp/loki-inspect/loki/values.yaml (extracted from the vendored
+#   loki-13.5.0.tgz tarball).
+# ============================================================================
+
+# ----------------------------------------------------------------------------
+# Top-level: deployment mode.
+# Default is "Monolithic"; we explicitly set "SingleBinary" so the
+# `singleBinary:` section below activates.
+# ----------------------------------------------------------------------------
+deploymentMode: SingleBinary
+
+# ----------------------------------------------------------------------------
+# loki: the actual Loki configuration. The chart templates this into
+# the Loki YAML config under /etc/loki/config/config.yaml.
+# ----------------------------------------------------------------------------
+loki:
+  # Single-tenant lab. No X-Scope-OrgID required from clients (D14).
+  auth_enabled: false
+
+  # Embedded MinIO is included by default for s3 backend in some chart
+  # variants. We disable it explicitly via storage.type=filesystem below.
+
+  # ---------------------- Common configuration -----------------------------
+  commonConfig:
+    # Replication factor 1 because we have a single Loki replica
+    # (SingleBinary). Higher values would require multiple ingester
+    # replicas to acknowledge writes — incompatible with our topology.
+    replication_factor: 1
+    path_prefix: /var/loki
+
+  # ---------------------- Storage --------------------------------------
+  # Local filesystem backed by a PVC (decision D13).
+  storage:
+    type: filesystem
+    # use_thanos_objstore=false (default): we use the legacy filesystem
+    # storage path, simpler than the newer thanos-based path.
+    use_thanos_objstore: false
+
+  # ---------------------- Schema ---------------------------------------
+  # Required for Loki >= 3.0. Mirrors the testSchemaConfig in the upstream
+  # values.yaml (lines 670-678). Schema v13 is the modern format with
+  # TSDB index.
+  schemaConfig:
+    configs:
+      - from: "2024-01-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+
+  # ---------------------- Compactor ------------------------------------
+  # Activates the retention sweep. retention_enabled=true is mandatory
+  # for retention_period to be honoured (otherwise Loki keeps chunks
+  # forever).
+  compactor:
+    working_directory: /var/loki/compactor
+    retention_enabled: true
+    delete_request_store: filesystem
+
+  # ---------------------- Limits ---------------------------------------
+  # Retention period applied to all log streams. Aligns with Prometheus
+  # 15d retention (D15).
+  limits_config:
+    retention_period: 360h    # 15 days
+
+# ----------------------------------------------------------------------------
+# singleBinary: enables and sizes the SingleBinary StatefulSet.
+# Default replicas is 0 because the chart only activates the section that
+# matches deploymentMode. We set replicas=1 explicitly.
+# ----------------------------------------------------------------------------
+singleBinary:
+  replicas: 1
+  # Pin Loki to Worker 3 (D16).
+  nodeSelector:
+    workload: observability
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+  # Persistent storage for the chunks. 5 GiB on the kind default
+  # StorageClass (rancher.io/local-path).
+  persistence:
+    enabled: true
+    size: 5Gi
+    storageClass: standard
+
+# ----------------------------------------------------------------------------
+# Disable components NOT used in SingleBinary mode. The chart enables them
+# all by default, which would create empty Deployments / StatefulSets.
+# ----------------------------------------------------------------------------
+write:
+  replicas: 0
+read:
+  replicas: 0
+backend:
+  replicas: 0
+
+# ----------------------------------------------------------------------------
+# Disable optional sub-components that we do not need in our lab.
+# ----------------------------------------------------------------------------
+# Loki gateway (nginx in front of Loki for routing). Not needed for
+# SingleBinary mode where there's a single endpoint.
+gateway:
+  enabled: false
+# Bloom planner / builder / gateway: experimental, optimises queries.
+# Not needed for our small dataset.
+bloomPlanner:
+  enabled: false
+bloomBuilder:
+  enabled: false
+bloomGateway:
+  enabled: false
+# Pattern ingester: experimental. Off by default but we make it explicit.
+patternIngester:
+  enabled: false
+# Ruler: alerting / recording rules. Not used (we did not set up
+# Alertmanager — see decision A5).
+ruler:
+  enabled: false
+# Test pod that the chart ships for canary requests. Useful in production
+# but adds a Pod to our cluster for nothing.
+test:
+  enabled: false
+# Built-in MinIO some Loki chart variants ship for s3 backend. We use
+# filesystem, no MinIO needed.
+minio:
+  enabled: false
+# loki-canary: continuously writes and reads from Loki to detect outages.
+# Not needed for the thesis study.
+lokiCanary:
+  enabled: false
+
+# ----------------------------------------------------------------------------
+# Chunks cache: the chart defaults to deploying memcached. For our small
+# scale, the in-process cache of SingleBinary is enough.
+# ----------------------------------------------------------------------------
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+
+# ----------------------------------------------------------------------------
+# ServiceMonitor: scrape Loki's own /metrics endpoint to monitor it from
+# Prometheus. Free observability-of-observability.
+# ----------------------------------------------------------------------------
+monitoring:
+  serviceMonitor:
+    enabled: true
+    labels: {}
