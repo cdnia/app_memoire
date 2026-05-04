@@ -70,6 +70,15 @@ grafana:
     accessModes:
       - ReadWriteOnce
     size: 1Gi
+  # Disable initChownData init container — it tries to chown the PVC at
+  # every pod restart, which fails after the first deployment because
+  # the chart drops DAC_OVERRIDE from the init container's capabilities
+  # (the directories /var/lib/grafana/{png,csv,pdf} are mode 0700 owned
+  # by 472:472, and root without DAC_OVERRIDE cannot manipulate them).
+  # fsGroup: 472 at the pod level already handles ownership natively.
+  # See sub-step 7i discussion (commands 458-461) for full diagnosis.
+  initChownData:
+    enabled: false
   # The chart bundles ~30 default dashboards (Kubernetes API server, kubelet,
   # node-exporter, kube-state-metrics, etc.). We keep them — they are exactly
   # the dashboards we need for chapter 4 (resource consumption analysis).
