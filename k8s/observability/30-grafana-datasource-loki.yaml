@@ -1,0 +1,84 @@
+# k8s/observability/30-grafana-datasource-loki.yaml
+# ============================================================================
+# Grafana datasource provisioning for Loki — chapter 3 § step 7i, sub-step 7i-3.
+#
+# Purpose
+# -------
+# Register the Loki instance (deployed in sub-step 7i-1) as a Grafana
+# datasource so that the Logs panel and Explore tab can query Loki via
+# LogQL. Without this, Grafana would only know the Prometheus datasource
+# (auto-installed by kube-prometheus-stack).
+#
+# Mechanism — sidecar auto-load
+# -----------------------------
+# kube-prometheus-stack ships Grafana with two sidecar containers
+# (verified empirically in command 447 of session 5):
+#   - grafana-sc-dashboard
+#   - grafana-sc-datasources
+# Both watch ConfigMaps in the same namespace for a specific label:
+#   * grafana_dashboard:   "1"  → loaded as a dashboard
+#   * grafana_datasource:  "1"  → loaded as a datasource
+# The sidecar copies the ConfigMap data into Grafana's provisioning
+# directory and triggers a hot-reload. No Grafana Pod restart needed.
+#
+# Filename prefixed "30-" for ordering after the ServiceMonitors (20-, 21-).
+#
+# Cross-references
+# ----------------
+# * Decisions D24–D28 of session 5 sub-step 7i-3.
+# * Loki endpoint URL confirmed by the helm install NOTES (command 470).
+# * Sidecar mechanism documented at:
+#   https://github.com/grafana/helm-charts/tree/main/charts/grafana
+# * Grafana provisioning format:
+#   https://grafana.com/docs/grafana/latest/administration/provisioning/#data-sources
+# ============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasource-loki
+  namespace: monitoring
+  labels:
+    # The CRITICAL label: makes the grafana-sc-datasources sidecar pick
+    # this ConfigMap up. Without it, the file would just sit in the
+    # cluster doing nothing.
+    grafana_datasource: "1"
+    # Standard recommended labels for traceability.
+    app.kubernetes.io/name: grafana-datasource-loki
+    app.kubernetes.io/component: datasource
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kustomize
+data:
+  loki-datasource.yaml: |
+    # Grafana Datasource Provisioning v1
+    # https://grafana.com/docs/grafana/latest/administration/provisioning/#data-sources
+    apiVersion: 1
+    datasources:
+      - name: Loki
+        # Stable UID for dashboard cross-references. Dashboards in
+        # sub-step 7j and beyond can refer to this datasource by uid:loki
+        # without depending on the display name.
+        uid: loki
+        type: loki
+        # Decision D25: proxy mode. The Grafana server makes the actual
+        # call to Loki; the user's browser only talks to Grafana. Loki
+        # has no external exposure, so direct access would not work.
+        access: proxy
+        # Decision D26: in-cluster FQDN. Grafana and Loki are both in
+        # the monitoring namespace, but the FQDN is explicit and robust.
+        url: http://loki.monitoring.svc.cluster.local:3100
+        # Decision D27: Prometheus stays the default datasource (set by
+        # kube-prometheus-stack). Loki is available but not primary —
+        # selecting it explicitly when querying logs is intentional.
+        isDefault: false
+        editable: false
+        version: 1
+        # No basicAuth, no TLS — Loki has auth_enabled=false (decision
+        # D14) and no certificates plumbing (cluster-internal only).
+        jsonData:
+          # Match Loki's HTTP timeout. Default 30s is fine for our
+          # small dataset; bumped explicitly for documentation.
+          timeout: 30
+          # Maximum number of log lines returned per query. Default
+          # is 1000; we keep it because step 9 experiments may produce
+          # bursts of logs.
+          maxLines: 1000
