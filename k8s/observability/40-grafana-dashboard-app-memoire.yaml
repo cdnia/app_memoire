@@ -1,0 +1,222 @@
+# k8s/observability/40-grafana-dashboard-app-memoire.yaml
+# ============================================================================
+# Custom Grafana dashboard "App Mémoire — Vue d'ensemble"
+# Chapter 3 § step 7j of the implementation plan.
+#
+# Purpose
+# -------
+# Consolidate in one view the metrics needed to feed Chapter 3 §3.2
+# "Simulation ou séries de tests" and §3.3 "Résultats et interprétation"
+# of the thesis (UFR canonical structure, see
+# docs/structure_d_un_memoire_caneva_detaille_bon.pdf). The §3.3 entry
+# explicitly mentions "monitoring" as a deliverable type — this is the
+# concrete artefact backing that mention.
+#
+# Mechanism — sidecar auto-load
+# -----------------------------
+# Identical to sub-step 7i-3 (datasource provisioning) but with a
+# different label: ConfigMaps with grafana_dashboard="1" are picked up
+# by the grafana-sc-dashboard sidecar and written into Grafana's
+# /tmp/dashboards/ folder. Grafana scans that folder periodically and
+# loads new dashboards without restart.
+#
+# Construction strategy — incremental (decision D36)
+# --------------------------------------------------
+# This file is built in 3 sub-passes to validate the pipeline before
+# investing in 16 panels:
+#   * 7j-α (THIS COMMIT): 1 pilot panel — Backend RPS — to validate the
+#                         sidecar pickup, the JSON schema, and Grafana
+#                         rendering.
+#   * 7j-β (next commit): add Backend latency panels + full Frontend
+#                         section.
+#   * 7j-γ (then):        add PostgreSQL + Cluster + Loki Logs sections.
+# Each sub-pass is committed independently so any failure is isolated.
+#
+# Note on http_requests_total visibility
+# --------------------------------------
+# The backend's prometheus-fastapi-instrumentator excludes /metrics,
+# /livez and /readyz handlers from its counters (see backend/app/main.py
+# lines 70-76). Since these are the only handlers reached during steady
+# state (Prometheus scrape and Kubernetes probes), the counter
+# http_requests_total stays empty until real business traffic hits
+# /api/students, /api/grades or /api/compute. The pilot panel will
+# therefore show a flat line at 0 req/s outside of k6 load test sessions
+# (chapter 3 §3.2). This is intentional: the dashboard measures
+# meaningful business traffic, not the noise of probes and scrapes.
+#
+# Decisions D29-D36 of session 5 sub-step 7j.
+# ============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-app-memoire
+  namespace: monitoring
+  labels:
+    # The CRITICAL label: makes the grafana-sc-dashboard sidecar pick
+    # this ConfigMap up.
+    grafana_dashboard: "1"
+    # Standard recommended labels for traceability.
+    app.kubernetes.io/name: grafana-dashboard-app-memoire
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/part-of: memoire-m2-autoscaling
+    app.kubernetes.io/managed-by: kustomize
+data:
+  app-memoire-overview.json: |
+    {
+      "annotations": {
+        "list": [
+          {
+            "builtIn": 1,
+            "datasource": {
+              "type": "grafana",
+              "uid": "-- Grafana --"
+            },
+            "enable": true,
+            "hide": true,
+            "iconColor": "rgba(0, 211, 255, 1)",
+            "name": "Annotations & Alerts",
+            "type": "dashboard"
+          }
+        ]
+      },
+      "description": "Vue d'ensemble applicative pour le mémoire M2 (chapitre 3 §3.2 et §3.3)",
+      "editable": false,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 0,
+      "id": null,
+      "links": [],
+      "liveNow": false,
+      "panels": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "Taux de requêtes HTTP traitées par chaque pod du backend FastAPI, calculé sur une fenêtre glissante de 5 min.\n\nNote : les handlers /metrics, /livez et /readyz sont exclus de l'instrumentation par excluded_handlers dans backend/app/main.py. Ce panel reste donc à 0 req/s hors période de trafic métier (appels à /api/students, /api/grades ou /api/compute). Il s'illumine pendant les scénarios k6 du chapitre 3 §3.2.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "drawStyle": "line",
+                "fillOpacity": 10,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "lineInterpolation": "linear",
+                "lineWidth": 2,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "reqps"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "id": 1,
+          "options": {
+            "legend": {
+              "calcs": ["mean", "max"],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "editorMode": "code",
+              "expr": "sum by (pod) (rate(http_requests_total{namespace=\"$namespace\", job=\"backend\"}[5m]))",
+              "legendFormat": "{{pod}}",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Backend — Requêtes par seconde (par pod)",
+          "type": "timeseries"
+        }
+      ],
+      "refresh": "30s",
+      "schemaVersion": 39,
+      "style": "dark",
+      "tags": ["memoire", "app-memoire"],
+      "templating": {
+        "list": [
+          {
+            "current": {
+              "selected": false,
+              "text": "app-memoire",
+              "value": "app-memoire"
+            },
+            "hide": 0,
+            "includeAll": false,
+            "label": "Namespace",
+            "multi": false,
+            "name": "namespace",
+            "options": [
+              {
+                "selected": true,
+                "text": "app-memoire",
+                "value": "app-memoire"
+              }
+            ],
+            "query": "app-memoire",
+            "queryValue": "",
+            "skipUrlSync": false,
+            "type": "custom"
+          }
+        ]
+      },
+      "time": {
+        "from": "now-1h",
+        "to": "now"
+      },
+      "timepicker": {},
+      "timezone": "",
+      "title": "App Mémoire — Vue d'ensemble",
+      "uid": "app-memoire-overview",
+      "version": 1,
+      "weekStart": ""
+    }
