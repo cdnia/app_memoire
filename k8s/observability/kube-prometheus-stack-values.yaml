@@ -55,13 +55,25 @@ grafana:
   # Pin Grafana to Worker 3 (the dedicated observability node).
   nodeSelector:
     workload: observability
+  # Resources (revised in sub-step 7j-β post-incident).
+  # Initial sizing (50m/128Mi requests, 200m/512Mi limits, sub-step 7d) was
+  # too tight: a liveness probe failure occurred during sub-step 7j-β
+  # validation ("context deadline exceeded" on /api/health), and post-reboot
+  # restarts climbed to 7 vs 4-5 for peer Pods. Diagnosis in commands
+  # 503-505: Grafana steady-state load (3 datasources, ~30 default
+  # dashboards from kube-prometheus-stack, 1 custom dashboard from sub-step
+  # 7j, 2 sidecars reconciling continuously) genuinely needs more headroom
+  # than 128Mi requests.
+  # New sizing aligned with the upstream Grafana operational guide which
+  # recommends 256Mi minimum: requests doubled, limits doubled too to
+  # absorb dashboard rendering spikes without OOM-killing the Pod.
   resources:
     requests:
-      cpu: 50m
-      memory: 128Mi
+      cpu: 100m
+      memory: 256Mi
     limits:
-      cpu: 200m
-      memory: 512Mi
+      cpu: 500m
+      memory: 1Gi
   # Persist dashboards and Grafana state across pod restarts.
   persistence:
     enabled: true
@@ -80,8 +92,9 @@ grafana:
   initChownData:
     enabled: false
   # The chart bundles ~30 default dashboards (Kubernetes API server, kubelet,
-  # node-exporter, kube-state-metrics, etc.). We keep them — they are exactly
-  # the dashboards we need for chapter 4 (resource consumption analysis).
+  # node-exporter, kube-state-metrics, etc.). We keep them — they back the
+  # resource-consumption analysis required by chapter 3 §3.3 "Résultats et
+  # interprétation" of the thesis (UFR canonical structure).
   defaultDashboardsEnabled: true
 
 # ----------------------------------------------------------------------------
