@@ -22,12 +22,24 @@
 #
 # Construction strategy — incremental (decision D36)
 # --------------------------------------------------
-# This file is built in 3 sub-passes:
+# This file was built in 3 sub-passes:
 #   * 7j-α (commit 5c13e06): 1 pilot panel — Backend RPS — to validate
 #                            the sidecar pipeline.
-#   * 7j-β (THIS COMMIT):    add Backend latency P50/P95/P99 + full
-#                            Frontend section (3 panels).
-#   * 7j-γ (next):           add PostgreSQL + Cluster + Loki Logs sections.
+#   * 7j-β (commit d7193ae): added Backend Latence P50/P95/P99 + Frontend
+#                            section (3 panels). 5 panels total.
+#   * 7j-γ (THIS COMMIT):    added PostgreSQL section (4 panels), Cluster
+#                            section (3 panels), and Loki Logs panel.
+#                            13 panels total.
+#
+# Final layout
+# ------------
+# 6 rows totalling ~46 grid units of height:
+#   Row 1 (y=0,  h=8): Backend RPS (full width)
+#   Row 2 (y=8,  h=8): Backend Latence P50/P95/P99 (full width)
+#   Row 3 (y=16, h=6): 3 Frontend panels (3 columns of 8)
+#   Row 4 (y=22, h=6): 4 PostgreSQL panels (4 columns of 6)
+#   Row 5 (y=28, h=8): Cluster overview (2 stats of 6 + 1 timeseries of 12)
+#   Row 6 (y=36, h=10): Loki Logs panel (full width)
 #
 # Note on http_requests_* visibility (carried over from 7j-α)
 # -----------------------------------------------------------
@@ -40,10 +52,13 @@
 # (chapter 3 §3.2). This is intentional and documented in each panel
 # description.
 #
-# In contrast, SWS does not filter handlers: the Frontend panels show
-# steady non-zero values driven by the K8s probes and Prometheus scrape.
+# In contrast, SWS, postgres-exporter, kube-state-metrics and
+# node-exporter expose their metrics continuously and unconditionally,
+# so the Frontend / PostgreSQL / Cluster panels show steady non-zero
+# values driven by the K8s probes, the Prometheus scrape itself, and
+# the natural background activity of the cluster.
 #
-# Decisions D29-D42 of session 5 sub-step 7j (α + β).
+# Decisions D29-D48 of session 5 sub-step 7j (α + β + γ).
 # ============================================================================
 apiVersion: v1
 kind: ConfigMap
@@ -294,6 +309,296 @@ data:
           ],
           "title": "Frontend — Requêtes par seconde",
           "type": "timeseries"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "description": "État de santé de l'instance PostgreSQL (postgres-exporter pg_up). 1 = base disponible et scrape réussi ; 0 = base injoignable ou scrape échoué.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {"mode": "thresholds"},
+              "mappings": [
+                {"options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}, "type": "value"}
+              ],
+              "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]},
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {"h": 6, "w": 6, "x": 0, "y": 22},
+          "id": 6,
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+            "textMode": "value"
+          },
+          "targets": [
+            {
+              "datasource": {"type": "prometheus", "uid": "prometheus"},
+              "editorMode": "code",
+              "expr": "pg_up",
+              "legendFormat": "",
+              "range": false,
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "title": "PostgreSQL — Disponibilité",
+          "type": "stat"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "description": "Nombre total de connexions clientes ouvertes sur la base app_memoire, tous états confondus (active, idle, idle in transaction, etc.). Métrique agrégée par sum() sur tous les états.\n\nUtile pour vérifier la saturation du pool de connexions PostgreSQL pendant les scénarios de charge.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {"mode": "thresholds"},
+              "mappings": [],
+              "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 30}, {"color": "red", "value": 50}]},
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {"h": 6, "w": 6, "x": 6, "y": 22},
+          "id": 7,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "area",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+            "textMode": "value_and_name"
+          },
+          "targets": [
+            {
+              "datasource": {"type": "prometheus", "uid": "prometheus"},
+              "editorMode": "code",
+              "expr": "sum(pg_stat_activity_count{datname=\"app_memoire\"})",
+              "legendFormat": "Connexions",
+              "range": false,
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "title": "PostgreSQL — Connexions actives",
+          "type": "stat"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "description": "Taux de transactions COMMIT par seconde sur la base app_memoire, calculé via rate() sur le compteur cumulatif pg_stat_database_xact_commit. Indicateur direct de la charge écrite/lue côté DB.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {"mode": "palette-classic"},
+              "custom": {
+                "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto",
+                "barAlignment": 0, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none",
+                "hideFrom": {"legend": false, "tooltip": false, "viz": false},
+                "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5,
+                "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false,
+                "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}
+              },
+              "mappings": [],
+              "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+              "unit": "ops"
+            },
+            "overrides": []
+          },
+          "gridPos": {"h": 6, "w": 6, "x": 12, "y": 22},
+          "id": 8,
+          "options": {
+            "legend": {"calcs": ["mean", "max"], "displayMode": "list", "placement": "bottom", "showLegend": true},
+            "tooltip": {"mode": "single", "sort": "none"}
+          },
+          "targets": [
+            {
+              "datasource": {"type": "prometheus", "uid": "prometheus"},
+              "editorMode": "code",
+              "expr": "rate(pg_stat_database_xact_commit{datname=\"app_memoire\"}[5m])",
+              "legendFormat": "{{datname}}",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "PostgreSQL — Transactions/sec",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "description": "Taille du fichier physique de la base app_memoire sur disque, en octets. Métrique pg_database_size_bytes filtrée sur datname=app_memoire.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {"mode": "thresholds"},
+              "mappings": [],
+              "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]},
+              "unit": "bytes"
+            },
+            "overrides": []
+          },
+          "gridPos": {"h": 6, "w": 6, "x": 18, "y": 22},
+          "id": 9,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "area",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+            "textMode": "value_and_name"
+          },
+          "targets": [
+            {
+              "datasource": {"type": "prometheus", "uid": "prometheus"},
+              "editorMode": "code",
+              "expr": "pg_database_size_bytes{datname=\"app_memoire\"}",
+              "legendFormat": "{{datname}}",
+              "range": false,
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "title": "PostgreSQL — Taille DB",
+          "type": "stat"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "description": "Nombre de nodes Kubernetes en condition Ready=true. Doit valoir 4 en steady state pour notre cluster kind (1 control-plane + 3 workers).",
+          "fieldConfig": {
+            "defaults": {
+              "color": {"mode": "thresholds"},
+              "mappings": [],
+              "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "yellow", "value": 3}, {"color": "green", "value": 4}]},
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {"h": 8, "w": 6, "x": 0, "y": 28},
+          "id": 10,
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+            "textMode": "value_and_name"
+          },
+          "targets": [
+            {
+              "datasource": {"type": "prometheus", "uid": "prometheus"},
+              "editorMode": "code",
+              "expr": "count(kube_node_status_condition{condition=\"Ready\",status=\"true\"} == 1)",
+              "legendFormat": "Ready",
+              "range": false,
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Cluster — Nodes Ready",
+          "type": "stat"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "description": "Nombre de pods du namespace app-memoire en phase Running. Utile pour détecter des crashes pendant les scénarios de charge §3.2.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {"mode": "thresholds"},
+              "mappings": [],
+              "thresholds": {"mode": "absolute", "steps": [{"color": "yellow", "value": null}, {"color": "green", "value": 4}]},
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {"h": 8, "w": 6, "x": 6, "y": 28},
+          "id": 11,
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto",
+            "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+            "textMode": "value_and_name"
+          },
+          "targets": [
+            {
+              "datasource": {"type": "prometheus", "uid": "prometheus"},
+              "editorMode": "code",
+              "expr": "count(kube_pod_status_phase{namespace=\"$namespace\",phase=\"Running\"} == 1)",
+              "legendFormat": "Running",
+              "range": false,
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Cluster — Pods app-memoire Running",
+          "type": "stat"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "description": "Utilisation CPU agrégée du cluster, calculée comme la part des CPU-secondes hors mode idle, sur l'ensemble des nodes et de tous les modes (user, system, iowait, etc.). Ratio entre 0 et 1.\n\nNote kind : les CPUs des nodes sont partagés avec le host CachyOS. Cette métrique reflète donc la pression que le cluster exerce sur le host, utile pour qualifier l'environnement expérimental du chapitre 3 §3.2.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {"mode": "palette-classic"},
+              "custom": {
+                "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto",
+                "barAlignment": 0, "drawStyle": "line", "fillOpacity": 20, "gradientMode": "none",
+                "hideFrom": {"legend": false, "tooltip": false, "viz": false},
+                "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5,
+                "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false,
+                "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}
+              },
+              "mappings": [],
+              "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+              "unit": "percentunit",
+              "min": 0,
+              "max": 1
+            },
+            "overrides": []
+          },
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 28},
+          "id": 12,
+          "options": {
+            "legend": {"calcs": ["mean", "max"], "displayMode": "list", "placement": "bottom", "showLegend": true},
+            "tooltip": {"mode": "single", "sort": "none"}
+          },
+          "targets": [
+            {
+              "datasource": {"type": "prometheus", "uid": "prometheus"},
+              "editorMode": "code",
+              "expr": "sum(rate(node_cpu_seconds_total{mode!=\"idle\"}[5m])) / sum(rate(node_cpu_seconds_total[5m]))",
+              "legendFormat": "CPU usage",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Cluster — CPU usage",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {"type": "loki", "uid": "loki"},
+          "description": "Logs en temps réel du namespace app-memoire (backend, frontend, postgres, jobs Alembic/seed). Source : Alloy DaemonSet (sub-step 7i-2) → Loki SingleBinary (sub-step 7i-1) → datasource Loki provisionnée (sub-step 7i-3).\n\nQuery LogQL minimale ; affinable depuis l'UI via les boutons Filter de Grafana. Les ~30 lignes/intervalle visibles en steady state proviennent essentiellement des probes K8s et du scrape Prometheus.",
+          "fieldConfig": {"defaults": {}, "overrides": []},
+          "gridPos": {"h": 10, "w": 24, "x": 0, "y": 36},
+          "id": 13,
+          "options": {
+            "dedupStrategy": "none",
+            "enableLogDetails": true,
+            "prettifyLogMessage": false,
+            "showCommonLabels": false,
+            "showLabels": false,
+            "showTime": true,
+            "sortOrder": "Descending",
+            "wrapLogMessage": false
+          },
+          "targets": [
+            {
+              "datasource": {"type": "loki", "uid": "loki"},
+              "editorMode": "code",
+              "expr": "{namespace=\"$namespace\"}",
+              "queryType": "range",
+              "refId": "A"
+            }
+          ],
+          "title": "Logs — Namespace app-memoire (Loki)",
+          "type": "logs"
         }
       ],
       "refresh": "30s",
@@ -324,6 +629,6 @@ data:
       "timezone": "",
       "title": "App Mémoire — Vue d'ensemble",
       "uid": "app-memoire-overview",
-      "version": 2,
+      "version": 3,
       "weekStart": ""
     }
