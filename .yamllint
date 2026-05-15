@@ -1,0 +1,37 @@
+# Configuration yamllint pour le repo memoire M2.
+# References :
+#   - https://yamllint.readthedocs.io/en/stable/configuration.html
+#   - https://yamllint.readthedocs.io/en/stable/rules.html
+
+extends: default
+
+rules:
+  # YAML K8s et Helm contiennent souvent des lignes longues (commentaires,
+  # annotations, references) qui ne gagnent rien a etre wrappees.
+  line-length:
+    max: 200
+    level: warning
+
+  # GitHub Actions utilise la cle "on:" qui est interpretee comme booleen
+  # par YAML 1.1. La regle truthy doit ignorer les cles pour eviter ce piege.
+  truthy:
+    allowed-values: ['true', 'false']
+    check-keys: false
+
+  # Les manifestes K8s n'ont generalement pas le --- initial. La regle par
+  # defaut emet un warning superflu.
+  document-start: disable
+
+  # Helm values.yaml combine souvent des commentaires structurels et des cles
+  # de niveaux variables. La regle d'indentation des commentaires produit
+  # beaucoup de faux positifs sans valeur ajoutee.
+  comments-indentation: disable
+
+ignore: |
+  # Dependances et caches (jamais commitees mais belt-and-suspenders)
+  **/node_modules/
+  # Charts Helm vendues (binaires tar.gz)
+  k8s/observability/charts/
+  # Repertoires de build/cache vendor
+  .venv/
+  __pycache__/
